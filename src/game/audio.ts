@@ -1,12 +1,34 @@
+const MUSIC_FILE = 'audio/neon-sunset-80s-synthwave.mp3'
+
+export function musicUrl(base = import.meta.env.BASE_URL): string {
+  const prefix = base.endsWith('/') ? base : `${base}/`
+  return `${prefix}${MUSIC_FILE}`
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
+  private music: HTMLAudioElement | null = null
   muted = false
+  musicMute = false
+  musicVolume = 0.55
   unlocked = false
+  musicWanted = false
 
   setMuted(mute: boolean): void {
     this.muted = mute
     if (this.master) this.master.gain.value = mute ? 0 : 0.22
+  }
+
+  setMusicMute(mute: boolean): void {
+    this.musicMute = mute
+    this.applyMusicGain()
+    if (!mute && this.unlocked) void this.playMusic()
+  }
+
+  setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume))
+    this.applyMusicGain()
   }
 
   async unlock(): Promise<void> {
@@ -19,6 +41,52 @@ export class GameAudio {
     }
     if (this.ctx.state !== 'running') await this.ctx.resume()
     this.unlocked = this.ctx.state === 'running'
+    this.ensureMusic()
+    if (this.musicWanted) await this.playMusic()
+  }
+
+  startMusic(): void {
+    this.musicWanted = true
+    if (this.unlocked) void this.playMusic()
+  }
+
+  pauseMusic(): void {
+    this.music?.pause()
+  }
+
+  resumeMusic(): void {
+    if (this.musicWanted && this.unlocked && !this.musicMute) void this.playMusic()
+  }
+
+  private ensureMusic(): void {
+    if (this.music) return
+    const el = new Audio(musicUrl())
+    el.loop = true
+    el.preload = 'auto'
+    el.setAttribute('playsinline', 'true')
+    el.setAttribute('webkit-playsinline', 'true')
+    this.music = el
+    this.applyMusicGain()
+  }
+
+  private applyMusicGain(): void {
+    if (!this.music) return
+    this.music.muted = this.musicMute
+    this.music.volume = this.musicMute ? 0 : this.musicVolume
+  }
+
+  private async playMusic(): Promise<void> {
+    this.ensureMusic()
+    if (!this.music || this.musicMute) {
+      this.music?.pause()
+      return
+    }
+    this.applyMusicGain()
+    try {
+      await this.music.play()
+    } catch {
+      // iOS may reject until the next gesture; unlock() retries.
+    }
   }
 
   private envGain(duration: number, peak = 1): GainNode | null {

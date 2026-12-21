@@ -17,12 +17,18 @@ describe('hangar persistence', () => {
     save.upgrades.hull = 2
     save.settings.twinStick = true
     save.settings.zoom = 'wide'
+    save.settings.musicMute = true
+    save.settings.musicVolume = 0.3
+    save.selectedLevel = 't1-drift'
     writeSave(save)
     const loaded = loadSave()
     expect(loaded.shards).toBe(77)
     expect(loaded.upgrades.hull).toBe(2)
     expect(loaded.settings.twinStick).toBe(true)
     expect(loaded.settings.zoom).toBe('wide')
+    expect(loaded.settings.musicMute).toBe(true)
+    expect(loaded.settings.musicVolume).toBeCloseTo(0.3)
+    expect(loaded.selectedLevel).toBe('t1-drift')
   })
 
   it('banks a finished run into the hangar total', () => {

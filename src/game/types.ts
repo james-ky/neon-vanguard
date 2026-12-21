@@ -25,9 +25,20 @@ export type PassiveId =
 export type EnemyKind = 'swarmer' | 'needle' | 'mortar' | 'interceptor' | 'sniper'
 export type BossId = 'monolith' | 'weaver'
 export type SectorId = 'drift' | 'graveyard' | 'gate' | 'endless'
+export type LevelId =
+  | 't1-drift'
+  | 't1-swarm'
+  | 't1-monolith'
+  | 't2-wrecks'
+  | 't2-snipers'
+  | 't2-weaver'
+  | 't3-approach'
+  | 't3-crossfire'
+  | 't3-gate'
+  | 'endless'
 export type ModifierId = 'hyperswarm' | 'shielded' | 'volatile' | 'enraged' | 'telegraphs'
 export type ZoomMode = 'close' | 'normal' | 'wide'
-export type AppPhase = 'hangar' | 'playing' | 'draft' | 'paused' | 'results'
+export type AppPhase = 'hangar' | 'map' | 'skills' | 'playing' | 'draft' | 'paused' | 'results'
 export type DraftKind = 'weapon' | 'passive' | 'evolve' | 'heal' | 'shards'
 
 export interface Vec2 {
@@ -82,6 +93,28 @@ export interface SectorDef {
   tint: string
 }
 
+export interface LevelDef {
+  id: LevelId
+  tier: number
+  slot: number
+  name: string
+  blurb: string
+  sectorId: SectorId
+  duration: number
+  bosses: BossId[]
+  bossTimes: number[]
+  spawnMul: number
+  hpMul: number
+  damageMul: number
+  shardMul: number
+  eliteBonus: number
+  unlockNeedle: number
+  unlockInterceptor: number
+  unlockMortar: number
+  unlockSniper: number
+  requires?: LevelId
+}
+
 export interface ModifierDef {
   id: ModifierId
   name: string
@@ -105,6 +138,8 @@ export interface Settings {
   zoom: ZoomMode
   reducedMotion: boolean
   mute: boolean
+  musicMute: boolean
+  musicVolume: number
 }
 
 export interface SaveData {
@@ -114,6 +149,8 @@ export interface SaveData {
   upgrades: Record<string, number>
   selectedShip: ShipId
   selectedSector: SectorId
+  selectedLevel: LevelId
+  clearedLevels: LevelId[]
   modifiers: ModifierId[]
   settings: Settings
   stats: {
@@ -267,6 +304,20 @@ export interface Hazard {
   color: string
 }
 
+export interface BeamShot {
+  x: number
+  y: number
+  x2: number
+  y2: number
+  width: number
+  life: number
+  maxLife: number
+  damage: number
+  color: string
+  owner: number
+  hit: boolean
+}
+
 export interface Orbiter {
   kind: 'blade' | 'drone'
   angle: number
@@ -315,7 +366,12 @@ export interface World {
   seed: number
   time: number
   sectorId: SectorId
+  levelId: LevelId
   shipId: ShipId
+  viewW: number
+  viewH: number
+  camScale: number
+  zoom: ZoomMode
   modifiers: ModifierId[]
   hangar: Record<string, number>
   player: Player
@@ -326,6 +382,7 @@ export interface World {
   numbers: DamageNum[]
   telegraphs: Telegraph[]
   hazards: Hazard[]
+  beams: BeamShot[]
   orbiters: Orbiter[]
   mines: Mine[]
   events: GameEvent[]

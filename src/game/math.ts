@@ -51,3 +51,73 @@ export function pointSegDist(px: number, py: number, ax: number, ay: number, bx:
   t = clamp(t, 0, 1)
   return dist(px, py, ax + dx * t, ay + dy * t)
 }
+
+/** Far intersection of a ray with an axis-aligned rectangle, or null if it misses. */
+export function rayRectExit(
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): { x: number; y: number; t: number } | null {
+  let tmin = -Infinity
+  let tmax = Infinity
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < left || ox > right) return null
+  } else {
+    let t1 = (left - ox) / dx
+    let t2 = (right - ox) / dx
+    if (t1 > t2) {
+      const tmp = t1
+      t1 = t2
+      t2 = tmp
+    }
+    tmin = Math.max(tmin, t1)
+    tmax = Math.min(tmax, t2)
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < top || oy > bottom) return null
+  } else {
+    let t1 = (top - oy) / dy
+    let t2 = (bottom - oy) / dy
+    if (t1 > t2) {
+      const tmp = t1
+      t1 = t2
+      t2 = tmp
+    }
+    tmin = Math.max(tmin, t1)
+    tmax = Math.min(tmax, t2)
+  }
+
+  if (tmax < tmin || tmax < 0) return null
+  return { x: ox + dx * tmax, y: oy + dy * tmax, t: tmax }
+}
+
+export function cameraScale(viewW: number, viewH: number, zoom: 'close' | 'normal' | 'wide'): number {
+  const short = Math.min(viewW, viewH)
+  const base = short < 520 ? short / 500 : short / 720
+  const zoomMul = zoom === 'close' ? 1.22 : zoom === 'wide' ? 0.78 : 1
+  return base * zoomMul
+}
+
+export function viewportWorldBounds(
+  camX: number,
+  camY: number,
+  viewW: number,
+  viewH: number,
+  scale: number,
+): { left: number; top: number; right: number; bottom: number } {
+  const halfW = viewW / (2 * Math.max(0.05, scale))
+  const halfH = viewH / (2 * Math.max(0.05, scale))
+  return {
+    left: camX - halfW,
+    right: camX + halfW,
+    top: camY - halfH,
+    bottom: camY + halfH,
+  }
+}
