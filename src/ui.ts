@@ -1,20 +1,22 @@
 import {
   HANGAR_NODES,
+  LEVELS,
+  LEVEL_IDS,
   MODIFIERS,
   MODIFIER_IDS,
-  SECTORS,
-  SECTOR_IDS,
   SHIPS,
   SHIP_IDS,
+  TIER_NAMES,
   hangarCost,
+  isLevelUnlocked,
 } from './game/content'
-import type { AppPhase, SaveData, World } from './game/types'
+import type { AppPhase, LevelId, SaveData, World } from './game/types'
 import { livingBoss } from './game/world'
 
 export interface UiHandlers {
   onStart: () => void
   onSelectShip: (id: SaveData['selectedShip']) => void
-  onSelectSector: (id: SaveData['selectedSector']) => void
+  onSelectLevel: (id: LevelId) => void
   onToggleMod: (id: SaveData['modifiers'][number]) => void
   onBuy: (id: string) => void
   onDraft: (index: number) => void
@@ -24,15 +26,55 @@ export interface UiHandlers {
   onPause: () => void
   onResume: () => void
   onQuit: () => void
-  onToggle: (key: 'twinStick' | 'mute' | 'reducedMotion' | 'zoom') => void
+  onToggle: (key: 'twinStick' | 'mute' | 'musicMute' | 'reducedMotion' | 'zoom') => void
+  onMusicVolume: (volume: number) => void
   onSkill: () => void
   onResultsContinue: () => void
+  onOpenMap: () => void
+  onOpenSkills: () => void
+  onBackHangar: () => void
+}
+
+export interface ScrollMemory {
+  hangar: number
+  map: number
+  skills: number
+}
+
+export function captureScroll(root: HTMLElement): ScrollMemory {
+  return {
+    hangar: (root.querySelector('[data-scroll="hangar"]') as HTMLElement | null)?.scrollTop ?? 0,
+    map: (root.querySelector('[data-scroll="map"]') as HTMLElement | null)?.scrollTop ?? 0,
+    skills: (root.querySelector('[data-scroll="skills"]') as HTMLElement | null)?.scrollTop ?? 0,
+  }
+}
+
+export function restoreScroll(root: HTMLElement, memory: ScrollMemory): void {
+  const hangar = root.querySelector('[data-scroll="hangar"]') as HTMLElement | null
+  const map = root.querySelector('[data-scroll="map"]') as HTMLElement | null
+  const skills = root.querySelector('[data-scroll="skills"]') as HTMLElement | null
+  if (hangar) hangar.scrollTop = memory.hangar
+  if (map) map.scrollTop = memory.map
+  if (skills) skills.scrollTop = memory.skills
 }
 
 function fmtTime(t: number): string {
   const m = Math.floor(t / 60)
   const s = Math.floor(t % 60)
   return `${m}:${s.toString().padStart(2, '0')}`
+}
+
+function settingsRow(save: SaveData): string {
+  return `<div class="row settings-row">
+    <button data-toggle="twinStick" class="${save.settings.twinStick ? 'on' : ''}" data-testid="toggle-twin">${save.settings.twinStick ? 'Twin-Stick' : 'Auto-Fire'}</button>
+    <button data-toggle="zoom" data-testid="toggle-zoom">Zoom: ${save.settings.zoom}</button>
+    <button data-toggle="reducedMotion" class="${save.settings.reducedMotion ? 'on' : ''}">Reduced Motion</button>
+    <button data-toggle="mute" class="${save.settings.mute ? 'on' : ''}" data-testid="toggle-mute">${save.settings.mute ? 'SFX Muted' : 'SFX On'}</button>
+    <button data-toggle="musicMute" class="${save.settings.musicMute ? 'on' : ''}" data-testid="toggle-music">${save.settings.musicMute ? 'Music Off' : 'Music On'}</button>
+    <label class="vol">Music
+      <input type="range" min="0" max="1" step="0.05" value="${save.settings.musicVolume}" data-music-vol data-testid="music-volume" />
+    </label>
+  </div>`
 }
 
 export function renderUi(
@@ -43,8 +85,13 @@ export function renderUi(
   banishMode: boolean,
   handlers: UiHandlers,
 ): void {
+  const memory = captureScroll(root)
   if (phase === 'hangar') {
     root.innerHTML = hangarHtml(save)
+  } else if (phase === 'map') {
+    root.innerHTML = mapHtml(save)
+  } else if (phase === 'skills') {
+    root.innerHTML = skillsHtml(save)
   } else if (phase === 'playing' && world) {
     root.innerHTML = hudHtml(world, save)
   } else if (phase === 'draft' && world) {
@@ -56,7 +103,9 @@ export function renderUi(
   } else {
     root.innerHTML = ''
   }
+  restoreScroll(root, memory)
   bind(root, handlers)
+  requestAnimationFrame(() => restoreScroll(root, memory))
 }
 
 function hangarHtml(save: SaveData): string {
@@ -72,14 +121,7 @@ function hangarHtml(save: SaveData): string {
     </button>`
   }).join('')
 
-  const sectors = SECTOR_IDS.map((id) => {
-    const s = SECTORS[id]
-    return `<button class="card ${save.selectedSector === id ? 'selected' : ''}" data-sector="${id}" data-testid="sector-${id}">
-      <h3>${s.name}</h3>
-      <p>${s.blurb}</p>
-    </button>`
-  }).join('')
-
+  const level = LEVELS[save.selectedLevel]
   const mods = MODIFIER_IDS.map((id) => {
     const m = MODIFIERS[id]
     const on = save.modifiers.includes(id)
@@ -90,44 +132,110 @@ function hangarHtml(save: SaveData): string {
     </button>`
   }).join('')
 
-  const tree = HANGAR_NODES.map((node) => {
-    const rank = save.upgrades[node.id] ?? 0
-    const locked = node.requires ? (save.upgrades[node.requires] ?? 0) <= 0 : false
-    const maxed = rank >= node.max
-    const cost = hangarCost(node, rank)
-    return `<button class="card ${maxed ? 'selected' : ''} ${locked ? 'locked' : ''}" data-buy="${node.id}" data-testid="upgrade-${node.id}" ${locked || maxed ? 'disabled' : ''}>
-      <h3>${node.name} · ${rank}/${node.max}</h3>
-      <p>${node.desc}</p>
-      <p>${maxed ? 'MAX' : locked ? `Requires ${node.requires}` : `${cost} shards`}</p>
-    </button>`
-  }).join('')
-
-  return `<div class="hangar" data-testid="hangar">
+  return `<div class="hangar" data-testid="hangar" data-scroll="hangar">
     <div>
       <h1 class="brand">NEON VANGUARD</h1>
       <p class="sub">Banked shards: <strong data-testid="bank-shards">${save.shards}</strong> · Runs ${save.stats.runs} · Wins ${save.stats.wins}</p>
     </div>
-    <div class="row">
-      <button data-toggle="twinStick" class="${save.settings.twinStick ? 'on' : ''}" data-testid="toggle-twin">${save.settings.twinStick ? 'Twin-Stick' : 'Auto-Fire'}</button>
-      <button data-toggle="zoom" data-testid="toggle-zoom">Zoom: ${save.settings.zoom}</button>
-      <button data-toggle="reducedMotion" class="${save.settings.reducedMotion ? 'on' : ''}">Reduced Motion</button>
-      <button data-toggle="mute" class="${save.settings.mute ? 'on' : ''}" data-testid="toggle-mute">${save.settings.mute ? 'Muted' : 'Sound On'}</button>
+    ${settingsRow(save)}
+    <div class="row menu-row">
+      <button data-open-map data-testid="open-map">Sector Map</button>
+      <button data-open-skills data-testid="open-skills">Skill Tree</button>
     </div>
-    <button class="primary start-run" data-start data-testid="start-run">Launch Run</button>
+    <button class="primary start-run" data-start data-testid="start-run">Launch ${level.name}</button>
+    <p class="sub selected-level">Selected: ${TIER_NAMES[level.tier]} · ${level.name}</p>
     <div class="hangar-grid">
-      <div class="panel" style="padding:12px">
+      <div class="panel hangar-panel">
         <h3>Hangar Ships</h3>
         <div class="ships">${ships}</div>
-        <h3>Sectors</h3>
-        <div class="sectors">${sectors}</div>
         <h3>Hazard Modifiers</h3>
         <div class="mods">${mods}</div>
       </div>
-      <div class="panel" style="padding:12px">
-        <h3>Permanent Upgrades</h3>
-        <div class="tree">${tree}</div>
+    </div>
+  </div>`
+}
+
+function mapHtml(save: SaveData): string {
+  const tiers = [1, 2, 3, 4]
+    .map((tier) => {
+      const nodes = LEVEL_IDS.filter((id) => LEVELS[id].tier === tier)
+        .map((id) => {
+          const level = LEVELS[id]
+          const unlocked = isLevelUnlocked(save.clearedLevels, id)
+          const cleared = save.clearedLevels.includes(id)
+          const selected = save.selectedLevel === id
+          return `<button class="map-node ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'} ${cleared ? 'cleared' : ''}" data-level="${id}" data-testid="level-${id}" ${unlocked ? '' : 'disabled'}>
+            <span class="node-slot">${level.tier}-${level.slot}</span>
+            <strong>${level.name}</strong>
+            <small>${unlocked ? (cleared ? 'Cleared' : 'Ready') : 'Locked'}</small>
+          </button>`
+        })
+        .join('<span class="map-path" aria-hidden="true"></span>')
+      return `<section class="tier-block">
+        <h3>${TIER_NAMES[tier]}</h3>
+        <div class="tier-track">${nodes}</div>
+      </section>`
+    })
+    .join('')
+
+  const selected = LEVELS[save.selectedLevel]
+  return `<div class="map-screen" data-testid="map-screen" data-scroll="map">
+    <div class="screen-head">
+      <button data-back data-testid="map-back">Hangar</button>
+      <div>
+        <h1 class="brand">SECTOR MAP</h1>
+        <p class="sub">Clear a node to unlock the next. Higher tiers escalate waves, hulls, and salvage.</p>
       </div>
     </div>
+    <div class="map-tiers">${tiers}</div>
+    <div class="panel map-detail">
+      <h3>${selected.name}</h3>
+      <p>${selected.blurb}</p>
+      <p class="sub">Duration ${selected.duration > 0 ? fmtTime(selected.duration) : 'Endless'} · Salvage x${selected.shardMul.toFixed(2)}</p>
+      <button class="primary start-run" data-start data-testid="map-launch">Launch ${selected.name}</button>
+    </div>
+  </div>`
+}
+
+function skillsHtml(save: SaveData): string {
+  const groups: { title: string; ids: string[] }[] = [
+    { title: 'Combat Systems', ids: ['hull', 'thrusters', 'firepower', 'cycle'] },
+    { title: 'Salvage', ids: ['coils', 'salvage'] },
+    { title: 'Draft Protocols', ids: ['reroll', 'banish'] },
+    { title: 'Defense', ids: ['plating'] },
+    { title: 'Ship Clearance', ids: ['unlock_aegis', 'unlock_specter'] },
+  ]
+  const body = groups
+    .map((group) => {
+      const cards = group.ids
+        .map((id) => {
+          const node = HANGAR_NODES.find((n) => n.id === id)
+          if (!node) return ''
+          const rank = save.upgrades[node.id] ?? 0
+          const locked = node.requires ? (save.upgrades[node.requires] ?? 0) <= 0 : false
+          const maxed = rank >= node.max
+          const cost = hangarCost(node, rank)
+          const req = node.requires ? HANGAR_NODES.find((n) => n.id === node.requires)?.name ?? node.requires : ''
+          return `<button class="card ${maxed ? 'selected' : ''} ${locked ? 'locked' : ''}" data-buy="${node.id}" data-testid="upgrade-${node.id}" ${locked || maxed ? 'disabled' : ''}>
+            <h3>${node.name} · ${rank}/${node.max}</h3>
+            <p>${node.desc}</p>
+            <p>${maxed ? 'MAX' : locked ? `Requires ${req}` : `${cost} shards`}</p>
+          </button>`
+        })
+        .join('')
+      return `<section class="skill-group"><h3>${group.title}</h3><div class="tree">${cards}</div></section>`
+    })
+    .join('')
+
+  return `<div class="skills-screen" data-testid="skills-screen">
+    <div class="screen-head sticky-head">
+      <button data-back data-testid="skills-back">Hangar</button>
+      <div>
+        <h1 class="brand">SKILL TREE</h1>
+        <p class="sub">Banked shards: <strong data-testid="skills-shards">${save.shards}</strong></p>
+      </div>
+    </div>
+    <div class="skills-scroll" data-scroll="skills" data-testid="skills-scroll">${body}</div>
   </div>`
 }
 
@@ -138,10 +246,11 @@ function hudHtml(world: World, save: SaveData): string {
   const shield = p.maxShield > 0 ? p.shield / p.maxShield : 0
   const skillReady = p.skillCd <= 0
   const boss = livingBoss(world)
+  const level = LEVELS[world.levelId]
   return `<div class="hud" data-testid="hud">
     <div class="hud-top">
       <div class="bars">
-        <div class="meta">${SHIPS[world.shipId].name} · LV ${p.level} · ${fmtTime(world.time)} · Kills ${world.kills}</div>
+        <div class="meta">${SHIPS[world.shipId].name} · ${level.name} · LV ${p.level} · ${fmtTime(world.time)} · Kills ${world.kills}</div>
         <div class="bar hp"><span style="width:${hp * 100}%"></span></div>
         ${p.maxShield > 0 ? `<div class="bar shield"><span style="width:${shield * 100}%"></span></div>` : ''}
         <div class="bar xp"><span style="width:${xp * 100}%"></span></div>
@@ -181,12 +290,9 @@ function pauseHtml(save: SaveData): string {
   return `<div class="overlay" data-testid="pause-menu">
     <div class="panel modal">
       <h2>PAUSED</h2>
+      ${settingsRow(save)}
       <div class="modal-actions">
         <button class="primary" data-resume data-testid="resume-btn">Resume</button>
-        <button data-toggle="zoom">Zoom: ${save.settings.zoom}</button>
-        <button data-toggle="twinStick">${save.settings.twinStick ? 'Twin-Stick' : 'Auto-Fire'}</button>
-        <button data-toggle="reducedMotion">${save.settings.reducedMotion ? 'Motion Reduced' : 'Full Juice'}</button>
-        <button data-toggle="mute">${save.settings.mute ? 'Muted' : 'Sound On'}</button>
         <button data-quit data-testid="quit-btn">Hangar</button>
       </div>
     </div>
@@ -194,10 +300,11 @@ function pauseHtml(save: SaveData): string {
 }
 
 function resultsHtml(world: World, save: SaveData): string {
+  const level = LEVELS[world.levelId]
   return `<div class="overlay" data-testid="results">
     <div class="panel modal results">
       <h2>${world.victory ? 'SECTOR CLEAR' : 'HULL BREACH'}</h2>
-      <p>Time ${fmtTime(world.time)} · Level ${world.player.level} · Kills ${world.kills}</p>
+      <p>${level.name} · Time ${fmtTime(world.time)} · Level ${world.player.level} · Kills ${world.kills}</p>
       <p>Shards banked: <strong data-testid="earned-shards">${world.shardsEarned}</strong></p>
       <p class="sub">Hangar total: ${save.shards}</p>
       <div class="modal-actions">
@@ -209,11 +316,14 @@ function resultsHtml(world: World, save: SaveData): string {
 
 function bind(root: HTMLElement, h: UiHandlers): void {
   root.querySelector('[data-start]')?.addEventListener('click', h.onStart)
+  root.querySelector('[data-open-map]')?.addEventListener('click', h.onOpenMap)
+  root.querySelector('[data-open-skills]')?.addEventListener('click', h.onOpenSkills)
+  root.querySelector('[data-back]')?.addEventListener('click', h.onBackHangar)
   root.querySelectorAll<HTMLElement>('[data-ship]').forEach((el) => {
     el.addEventListener('click', () => h.onSelectShip(el.dataset.ship as SaveData['selectedShip']))
   })
-  root.querySelectorAll<HTMLElement>('[data-sector]').forEach((el) => {
-    el.addEventListener('click', () => h.onSelectSector(el.dataset.sector as SaveData['selectedSector']))
+  root.querySelectorAll<HTMLElement>('[data-level]').forEach((el) => {
+    el.addEventListener('click', () => h.onSelectLevel(el.dataset.level as LevelId))
   })
   root.querySelectorAll<HTMLElement>('[data-mod]').forEach((el) => {
     el.addEventListener('click', () => h.onToggleMod(el.dataset.mod as SaveData['modifiers'][number]))
@@ -232,8 +342,11 @@ function bind(root: HTMLElement, h: UiHandlers): void {
   root.querySelector('[data-quit]')?.addEventListener('click', h.onQuit)
   root.querySelector('[data-continue]')?.addEventListener('click', h.onResultsContinue)
   root.querySelectorAll<HTMLElement>('[data-toggle]').forEach((el) => {
-    el.addEventListener('click', () => h.onToggle(el.dataset.toggle as 'twinStick' | 'mute' | 'reducedMotion' | 'zoom'))
+    el.addEventListener('click', () => h.onToggle(el.dataset.toggle as 'twinStick' | 'mute' | 'musicMute' | 'reducedMotion' | 'zoom'))
   })
+  const vol = root.querySelector<HTMLInputElement>('[data-music-vol]')
+  vol?.addEventListener('input', () => h.onMusicVolume(Number(vol.value)))
+  vol?.addEventListener('pointerdown', (e) => e.stopPropagation())
   const skill = root.querySelector('[data-skill]')
   skill?.addEventListener('pointerdown', (e) => {
     e.preventDefault()

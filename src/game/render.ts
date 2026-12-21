@@ -1,4 +1,5 @@
 import { SECTORS, SHIPS, WEAPONS } from './content'
+import { cameraScale } from './math'
 import { livingBoss } from './world'
 import type { Settings, World } from './types'
 
@@ -17,9 +18,7 @@ export function zoomScale(zoom: Settings['zoom']): number {
 }
 
 export function makeCamera(world: World, w: number, h: number, settings: Settings): Camera {
-  const short = Math.min(w, h)
-  const base = short < 520 ? short / 500 : short / 720
-  const scale = base * zoomScale(settings.zoom)
+  const scale = cameraScale(w, h, settings.zoom)
   let shakeX = 0
   let shakeY = 0
   if (!settings.reducedMotion && world.shake > 0) {
@@ -37,11 +36,56 @@ function sy(cam: Camera, y: number, viewH: number): number {
   return (y - cam.y) * cam.scale + viewH / 2 + cam.shakeY
 }
 
-function glowStroke(ctx: CanvasRenderingContext2D, color: string, width: number): void {
+function glowStroke(ctx: CanvasRenderingContext2D, color: string, width: number, blur: number): void {
   ctx.strokeStyle = color
   ctx.lineWidth = width
   ctx.shadowColor = color
-  ctx.shadowBlur = 12
+  ctx.shadowBlur = blur
+}
+
+function drawBeamLine(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  viewW: number,
+  viewH: number,
+  x: number,
+  y: number,
+  x2: number,
+  y2: number,
+  width: number,
+  color: string,
+  alpha: number,
+  firing: boolean,
+  reduced: boolean,
+): void {
+  const x1s = sx(cam, x, viewW)
+  const y1s = sy(cam, y, viewH)
+  const x2s = sx(cam, x2, viewW)
+  const y2s = sy(cam, y2, viewH)
+  const w = Math.max(2, width * cam.scale)
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.globalAlpha = alpha * (firing ? 0.28 : 0.18)
+  ctx.strokeStyle = color
+  ctx.shadowColor = color
+  ctx.shadowBlur = reduced ? 0 : firing ? 22 : 12
+  ctx.lineWidth = w * (firing ? 2.4 : 1.8)
+  ctx.beginPath()
+  ctx.moveTo(x1s, y1s)
+  ctx.lineTo(x2s, y2s)
+  ctx.stroke()
+  ctx.globalAlpha = alpha * 0.85
+  ctx.lineWidth = w
+  ctx.stroke()
+  ctx.shadowBlur = 0
+  ctx.globalAlpha = alpha
+  ctx.strokeStyle = firing ? '#fff4f6' : '#ffe9a8'
+  ctx.lineWidth = Math.max(1.4, w * 0.28)
+  ctx.beginPath()
+  ctx.moveTo(x1s, y1s)
+  ctx.lineTo(x2s, y2s)
+  ctx.stroke()
+  ctx.restore()
 }
 
 export function renderWorld(
@@ -55,27 +99,43 @@ export function renderWorld(
 ): void {
   const cam = makeCamera(world, viewW, viewH, settings)
   const sector = SECTORS[world.sectorId]
+  const reduced = settings.reducedMotion
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.fillStyle = '#05010a'
   ctx.fillRect(0, 0, viewW, viewH)
 
-  const g = ctx.createRadialGradient(viewW * 0.5, viewH * 0.45, 20, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.7)
-  g.addColorStop(0, '#12081c')
-  g.addColorStop(1, '#05010a')
+  const g = ctx.createRadialGradient(viewW * 0.5, viewH * 0.42, 16, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.78)
+  g.addColorStop(0, '#1a0b2a')
+  g.addColorStop(0.45, '#0b0616')
+  g.addColorStop(1, '#04010a')
   ctx.fillStyle = g
   ctx.fillRect(0, 0, viewW, viewH)
 
   ctx.save()
+  ctx.globalAlpha = 0.16
+  ctx.fillStyle = sector.tint
+  ctx.beginPath()
+  ctx.ellipse(viewW * 0.22, viewH * 0.28, viewW * 0.28, viewH * 0.16, 0.4, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#ff3cc8'
+  ctx.beginPath()
+  ctx.ellipse(viewW * 0.78, viewH * 0.7, viewW * 0.24, viewH * 0.14, -0.5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+
+  ctx.save()
   for (const s of stars) {
-    const px = ((s.x - cam.x * s.z * 0.15) % viewW + viewW) % viewW
-    const py = ((s.y - cam.y * s.z * 0.15) % viewH + viewH) % viewH
-    ctx.fillStyle = `rgba(180, 240, 255, ${0.25 + s.z * 0.5})`
-    ctx.fillRect(px, py, s.z > 0.7 ? 2 : 1, s.z > 0.7 ? 2 : 1)
+    const parallax = 0.08 + s.z * 0.22
+    const px = ((s.x - cam.x * parallax) % viewW + viewW) % viewW
+    const py = ((s.y - cam.y * parallax) % viewH + viewH) % viewH
+    const size = s.z > 0.82 ? 2.2 : s.z > 0.55 ? 1.5 : 1
+    ctx.fillStyle = `rgba(${s.z > 0.7 ? '210, 245, 255' : '150, 190, 220'}, ${0.22 + s.z * 0.62})`
+    ctx.fillRect(px, py, size, size)
   }
   ctx.restore()
 
   ctx.save()
-  ctx.strokeStyle = 'rgba(0, 255, 240, 0.05)'
+  ctx.strokeStyle = 'rgba(0, 255, 240, 0.045)'
   ctx.lineWidth = 1
   const grid = 80 * cam.scale
   const ox = ((-cam.x * cam.scale + viewW / 2) % grid + grid) % grid
@@ -95,12 +155,12 @@ export function renderWorld(
   ctx.restore()
 
   ctx.save()
-  ctx.shadowBlur = settings.reducedMotion ? 0 : 10
+  ctx.shadowBlur = reduced ? 0 : 8
 
   for (const t of world.telegraphs) {
-    const a = Math.max(0.25, t.life / t.maxLife)
-    ctx.globalAlpha = a
+    const a = Math.max(0.28, t.life / t.maxLife)
     if (t.kind === 'ring') {
+      ctx.globalAlpha = a
       ctx.beginPath()
       ctx.strokeStyle = t.color
       ctx.lineWidth = t.width
@@ -109,25 +169,25 @@ export function renderWorld(
       ctx.globalAlpha = a * 0.18
       ctx.fillStyle = t.color
       ctx.fill()
-    } else {
-      ctx.beginPath()
-      ctx.strokeStyle = t.color
-      ctx.lineWidth = (t.kind === 'beam' ? t.width : t.width) * cam.scale * (t.kind === 'line' ? 0.7 : 1)
-      ctx.moveTo(sx(cam, t.x, viewW), sy(cam, t.y, viewH))
-      ctx.lineTo(sx(cam, t.x2, viewW), sy(cam, t.y2, viewH))
-      ctx.stroke()
+      ctx.globalAlpha = 1
+    } else if (t.kind === 'beam' || t.kind === 'line' || t.kind === 'charge') {
+      drawBeamLine(ctx, cam, viewW, viewH, t.x, t.y, t.x2, t.y2, t.kind === 'beam' ? t.width : t.width, t.color, a, false, reduced)
     }
-    ctx.globalAlpha = 1
+  }
+
+  for (const beam of world.beams) {
+    const a = Math.max(0.2, beam.life / beam.maxLife)
+    drawBeamLine(ctx, cam, viewW, viewH, beam.x, beam.y, beam.x2, beam.y2, beam.width, beam.color, a, true, reduced)
   }
 
   for (const h of world.hazards) {
     ctx.beginPath()
     ctx.strokeStyle = h.color
     ctx.fillStyle = h.color
-    ctx.globalAlpha = 0.22
+    ctx.globalAlpha = 0.2
     ctx.arc(sx(cam, h.x, viewW), sy(cam, h.y, viewH), h.r * cam.scale, 0, Math.PI * 2)
     ctx.fill()
-    ctx.globalAlpha = 0.9
+    ctx.globalAlpha = 0.92
     ctx.lineWidth = 2
     ctx.stroke()
     ctx.globalAlpha = 1
@@ -135,16 +195,23 @@ export function renderWorld(
 
   for (const m of world.mines) {
     ctx.beginPath()
-    glowStroke(ctx, WEAPONS.mines.color, 2)
+    glowStroke(ctx, WEAPONS.mines.color, 2, reduced ? 0 : 10)
     ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * cam.scale, 0, Math.PI * 2)
     ctx.stroke()
+    ctx.beginPath()
+    ctx.fillStyle = WEAPONS.mines.color
+    ctx.globalAlpha = 0.35
+    ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * 0.45 * cam.scale, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 1
   }
 
   for (const s of world.pickups) {
     ctx.beginPath()
     ctx.fillStyle = '#7af7ff'
     ctx.shadowColor = '#7af7ff'
-    ctx.arc(sx(cam, s.x, viewW), sy(cam, s.y, viewH), 4.2 * cam.scale, 0, Math.PI * 2)
+    ctx.shadowBlur = reduced ? 0 : 10
+    ctx.arc(sx(cam, s.x, viewW), sy(cam, s.y, viewH), 4.4 * cam.scale, 0, Math.PI * 2)
     ctx.fill()
   }
 
@@ -154,39 +221,50 @@ export function renderWorld(
     ctx.rotate(pr.angle)
     ctx.fillStyle = pr.color
     ctx.shadowColor = pr.color
+    ctx.shadowBlur = reduced ? 0 : 10
     if (pr.kind === 'rail' || pr.kind === 'snipe') {
-      ctx.fillRect(-10 * cam.scale, -2 * cam.scale, 20 * cam.scale, 4 * cam.scale)
+      ctx.fillRect(-12 * cam.scale, -2.2 * cam.scale, 24 * cam.scale, 4.4 * cam.scale)
+      ctx.fillStyle = '#ffffff'
+      ctx.globalAlpha = 0.7
+      ctx.fillRect(-8 * cam.scale, -0.8 * cam.scale, 16 * cam.scale, 1.6 * cam.scale)
     } else if (pr.kind === 'missile') {
       ctx.beginPath()
-      ctx.moveTo(7 * cam.scale, 0)
-      ctx.lineTo(-5 * cam.scale, 3.5 * cam.scale)
-      ctx.lineTo(-5 * cam.scale, -3.5 * cam.scale)
+      ctx.moveTo(8 * cam.scale, 0)
+      ctx.lineTo(-6 * cam.scale, 3.8 * cam.scale)
+      ctx.lineTo(-4 * cam.scale, 0)
+      ctx.lineTo(-6 * cam.scale, -3.8 * cam.scale)
       ctx.closePath()
       ctx.fill()
     } else {
       ctx.beginPath()
       ctx.arc(0, 0, pr.r * cam.scale, 0, Math.PI * 2)
       ctx.fill()
+      ctx.fillStyle = '#ffffff'
+      ctx.globalAlpha = 0.55
+      ctx.beginPath()
+      ctx.arc(0, 0, pr.r * 0.4 * cam.scale, 0, Math.PI * 2)
+      ctx.fill()
     }
     ctx.restore()
   }
 
   for (const e of world.enemies) {
-    drawEnemy(ctx, cam, e, viewW, viewH, settings.reducedMotion)
+    drawEnemy(ctx, cam, e, viewW, viewH, reduced)
   }
 
   const p = world.player
   const ship = SHIPS[world.shipId]
   ctx.save()
   ctx.strokeStyle = ship.color
-  ctx.globalAlpha = 0.35
-  ctx.lineWidth = 2
+  ctx.lineCap = 'round'
+  ctx.lineWidth = 3
   ctx.beginPath()
   for (let i = 0; i < p.trail.length; i++) {
     const pt = p.trail[i]
     if (!pt) continue
     const x = sx(cam, pt.x, viewW)
     const y = sy(cam, pt.y, viewH)
+    ctx.globalAlpha = (i / Math.max(1, p.trail.length)) * 0.45
     if (i === 0) ctx.moveTo(x, y)
     else ctx.lineTo(x, y)
   }
@@ -201,12 +279,20 @@ export function renderWorld(
     ctx.rotate(o.angle)
     ctx.fillStyle = o.kind === 'blade' ? WEAPONS.blades.color : WEAPONS.drones.color
     ctx.shadowColor = ctx.fillStyle
+    ctx.shadowBlur = reduced ? 0 : 10
     if (o.kind === 'blade') {
-      ctx.fillRect(-10 * cam.scale, -2.5 * cam.scale, 20 * cam.scale, 5 * cam.scale)
+      ctx.beginPath()
+      ctx.moveTo(12 * cam.scale, 0)
+      ctx.lineTo(-8 * cam.scale, 3.4 * cam.scale)
+      ctx.lineTo(-10 * cam.scale, 0)
+      ctx.lineTo(-8 * cam.scale, -3.4 * cam.scale)
+      ctx.closePath()
+      ctx.fill()
     } else {
       ctx.beginPath()
       ctx.moveTo(8 * cam.scale, 0)
       ctx.lineTo(-6 * cam.scale, 5 * cam.scale)
+      ctx.lineTo(-3 * cam.scale, 0)
       ctx.lineTo(-6 * cam.scale, -5 * cam.scale)
       ctx.closePath()
       ctx.fill()
@@ -217,36 +303,57 @@ export function renderWorld(
   const beam = p.weapons.find((w) => w.id === 'beam')
   if (beam) {
     const range = beam.evolved ? 260 : 170 + beam.level * 12
-    ctx.beginPath()
-    glowStroke(ctx, WEAPONS.beam.color, beam.evolved ? 5 : 3)
-    ctx.moveTo(sx(cam, p.x, viewW), sy(cam, p.y, viewH))
-    ctx.lineTo(sx(cam, p.x + Math.cos(p.aim) * range, viewW), sy(cam, p.y + Math.sin(p.aim) * range, viewH))
-    ctx.stroke()
+    drawBeamLine(
+      ctx,
+      cam,
+      viewW,
+      viewH,
+      p.x,
+      p.y,
+      p.x + Math.cos(p.aim) * range,
+      p.y + Math.sin(p.aim) * range,
+      beam.evolved ? 12 : 8,
+      WEAPONS.beam.color,
+      0.95,
+      true,
+      reduced,
+    )
   }
 
-  drawShip(ctx, cam, world, viewW, viewH)
+  drawShip(ctx, cam, world, viewW, viewH, reduced)
 
   for (const pt of world.particles) {
     const a = Math.max(0, pt.life / pt.maxLife)
     ctx.globalAlpha = a
     ctx.strokeStyle = pt.color
     ctx.fillStyle = pt.color
+    ctx.shadowColor = pt.color
+    ctx.shadowBlur = reduced ? 0 : 8
     if (pt.kind === 'ring') {
       ctx.beginPath()
-      ctx.lineWidth = 2
-      ctx.arc(sx(cam, pt.x, viewW), sy(cam, pt.y, viewH), pt.size * (1.2 - a) * cam.scale * 2.2, 0, Math.PI * 2)
+      ctx.lineWidth = 2.4
+      ctx.arc(sx(cam, pt.x, viewW), sy(cam, pt.y, viewH), pt.size * (1.25 - a) * cam.scale * 2.4, 0, Math.PI * 2)
       ctx.stroke()
+    } else if (pt.kind === 'flash') {
+      ctx.beginPath()
+      ctx.arc(sx(cam, pt.x, viewW), sy(cam, pt.y, viewH), pt.size * (1.4 - a * 0.4) * cam.scale, 0, Math.PI * 2)
+      ctx.fill()
     } else {
-      ctx.fillRect(sx(cam, pt.x, viewW), sy(cam, pt.y, viewH), pt.size, pt.size)
+      ctx.beginPath()
+      ctx.arc(sx(cam, pt.x, viewW), sy(cam, pt.y, viewH), Math.max(1.1, pt.size * 0.55), 0, Math.PI * 2)
+      ctx.fill()
     }
     ctx.globalAlpha = 1
   }
+  ctx.shadowBlur = 0
 
-  ctx.font = `700 ${Math.max(11, 13 * cam.scale)}px Rajdhani, sans-serif`
+  ctx.font = `700 ${Math.max(12, 14 * cam.scale)}px Rajdhani, sans-serif`
   ctx.textAlign = 'center'
   for (const n of world.numbers) {
     ctx.globalAlpha = Math.max(0, n.life / 0.55)
     ctx.fillStyle = n.color
+    ctx.shadowColor = n.crit ? '#ffe08a' : '#7af7ff'
+    ctx.shadowBlur = reduced ? 0 : 8
     ctx.fillText(String(n.value), sx(cam, n.x, viewW), sy(cam, n.y, viewH))
     ctx.globalAlpha = 1
   }
@@ -254,8 +361,8 @@ export function renderWorld(
   ctx.restore()
   ctx.shadowBlur = 0
 
-  if (p.hitFlash > 0 && !settings.reducedMotion) {
-    ctx.fillStyle = `rgba(255, 80, 120, ${p.hitFlash * 0.35})`
+  if (p.hitFlash > 0 && !reduced) {
+    ctx.fillStyle = `rgba(255, 80, 120, ${p.hitFlash * 0.38})`
     ctx.fillRect(0, 0, viewW, viewH)
   }
 
@@ -263,71 +370,121 @@ export function renderWorld(
   if (boss) {
     const bw = Math.min(420, viewW * 0.72)
     const x = (viewW - bw) / 2
-    const y = 54
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'
+    const y = 58
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'
     ctx.fillRect(x, y, bw, 12)
     ctx.fillStyle = boss.color
     ctx.fillRect(x, y, bw * Math.max(0, boss.hp / boss.maxHp), 12)
     ctx.strokeStyle = boss.color
-    ctx.strokeRect(x, y, bw, 12)
+    ctx.strokeRect(x + 0.5, y + 0.5, bw, 12)
   }
 
   ctx.fillStyle = sector.tint
-  ctx.globalAlpha = 0.08
+  ctx.globalAlpha = 0.07
   ctx.fillRect(0, 0, viewW, viewH)
   ctx.globalAlpha = 1
 }
 
-function drawShip(ctx: CanvasRenderingContext2D, cam: Camera, world: World, viewW: number, viewH: number): void {
+function drawShip(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  world: World,
+  viewW: number,
+  viewH: number,
+  reduced: boolean,
+): void {
   const p = world.player
   const ship = SHIPS[world.shipId]
+  const thrust = Math.min(1, Math.hypot(p.vx, p.vy) / Math.max(40, p.speed))
   ctx.save()
   ctx.translate(sx(cam, p.x, viewW), sy(cam, p.y, viewH))
   ctx.rotate(p.facing + Math.PI / 2)
   ctx.scale(cam.scale, cam.scale)
   ctx.shadowColor = ship.color
-  ctx.shadowBlur = 16
+  ctx.shadowBlur = reduced ? 0 : 16
+
+  ctx.fillStyle = `rgba(255, 154, 60, ${0.35 + thrust * 0.5})`
+  ctx.beginPath()
+  ctx.moveTo(-3.2, 12)
+  ctx.lineTo(0, 18 + thrust * 10 + (reduced ? 0 : Math.random() * 3))
+  ctx.lineTo(3.2, 12)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = `rgba(122, 247, 255, ${0.25 + thrust * 0.45})`
+  ctx.beginPath()
+  ctx.moveTo(-1.6, 12)
+  ctx.lineTo(0, 16 + thrust * 7)
+  ctx.lineTo(1.6, 12)
+  ctx.closePath()
+  ctx.fill()
+
   ctx.fillStyle = p.hitFlash > 0 ? '#ffffff' : ship.color
   ctx.beginPath()
   if (world.shipId === 'aegis') {
-    ctx.moveTo(0, -16)
-    ctx.lineTo(16, -4)
-    ctx.lineTo(14, 14)
-    ctx.lineTo(-14, 14)
-    ctx.lineTo(-16, -4)
+    ctx.moveTo(0, -17)
+    ctx.lineTo(15, -6)
+    ctx.lineTo(17, 8)
+    ctx.lineTo(10, 15)
+    ctx.lineTo(-10, 15)
+    ctx.lineTo(-17, 8)
+    ctx.lineTo(-15, -6)
   } else if (world.shipId === 'specter') {
-    ctx.moveTo(0, -18)
-    ctx.lineTo(12, 8)
-    ctx.lineTo(0, 4)
-    ctx.lineTo(-12, 8)
+    ctx.moveTo(0, -19)
+    ctx.lineTo(8, -4)
+    ctx.lineTo(14, 10)
+    ctx.lineTo(4, 6)
+    ctx.lineTo(0, 12)
+    ctx.lineTo(-4, 6)
+    ctx.lineTo(-14, 10)
+    ctx.lineTo(-8, -4)
   } else {
-    ctx.moveTo(0, -18)
-    ctx.lineTo(11, 14)
-    ctx.lineTo(0, 8)
-    ctx.lineTo(-11, 14)
+    ctx.moveTo(0, -19)
+    ctx.lineTo(7, -6)
+    ctx.lineTo(13, 12)
+    ctx.lineTo(4, 8)
+    ctx.lineTo(0, 14)
+    ctx.lineTo(-4, 8)
+    ctx.lineTo(-13, 12)
+    ctx.lineTo(-7, -6)
   }
   ctx.closePath()
   ctx.fill()
-  ctx.fillStyle = ship.accent
+
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.55)'
   ctx.beginPath()
-  ctx.moveTo(0, -8)
-  ctx.lineTo(4, 4)
-  ctx.lineTo(-4, 4)
+  ctx.moveTo(0, -10)
+  ctx.lineTo(4.5, 2)
+  ctx.lineTo(-4.5, 2)
   ctx.closePath()
   ctx.fill()
-  ctx.fillStyle = '#ff9a3c'
-  ctx.globalAlpha = 0.8
-  ctx.fillRect(-3, 12, 6, 8 + Math.random() * 4)
+
+  ctx.fillStyle = ship.accent
+  ctx.beginPath()
+  ctx.moveTo(0, -9)
+  ctx.lineTo(3.2, 2)
+  ctx.lineTo(-3.2, 2)
+  ctx.closePath()
+  ctx.fill()
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+  ctx.lineWidth = 1.1
+  ctx.beginPath()
+  ctx.moveTo(-6, 4)
+  ctx.lineTo(6, 4)
+  ctx.stroke()
   ctx.restore()
 
   if (p.shield > 0) {
     ctx.beginPath()
     ctx.strokeStyle = '#c8b6ff'
-    ctx.globalAlpha = 0.55
+    ctx.globalAlpha = 0.6
     ctx.lineWidth = 2
-    ctx.arc(sx(cam, p.x, viewW), sy(cam, p.y, viewH), (p.radius + 8) * cam.scale, 0, Math.PI * 2)
+    ctx.shadowColor = '#c8b6ff'
+    ctx.shadowBlur = reduced ? 0 : 12
+    ctx.arc(sx(cam, p.x, viewW), sy(cam, p.y, viewH), (p.radius + 9) * cam.scale, 0, Math.PI * 2)
     ctx.stroke()
     ctx.globalAlpha = 1
+    ctx.shadowBlur = 0
   }
 }
 
@@ -344,14 +501,20 @@ function drawEnemy(
   ctx.scale(cam.scale, cam.scale)
   ctx.shadowColor = e.color
   ctx.shadowBlur = reduced ? 0 : 12
-  ctx.strokeStyle = e.flash > 0 ? '#ffffff' : e.color
-  ctx.fillStyle = e.flash > 0 ? '#ffffff' : e.color
-  ctx.lineWidth = 2
+  const fill = e.flash > 0 ? '#ffffff' : e.color
+  ctx.strokeStyle = fill
+  ctx.fillStyle = fill
+  ctx.lineWidth = 1.6
   ctx.beginPath()
   if (e.boss && e.kind === 'monolith') {
     ctx.rect(-e.radius, -e.radius * 0.7, e.radius * 2, e.radius * 1.4)
+    ctx.globalAlpha = 0.28
+    ctx.fill()
+    ctx.globalAlpha = 1
     ctx.stroke()
     ctx.strokeRect(-e.radius * 0.4, -e.radius * 0.3, e.radius * 0.8, e.radius * 0.6)
+    ctx.fillStyle = '#ffe08a'
+    ctx.fillRect(-6, -6, 12, 12)
   } else if (e.boss) {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + e.angle
@@ -361,44 +524,70 @@ function drawEnemy(
       else ctx.lineTo(x, y)
     }
     ctx.closePath()
+    ctx.globalAlpha = 0.3
+    ctx.fill()
+    ctx.globalAlpha = 1
     ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(0, 0, e.radius * 0.28, 0, Math.PI * 2)
+    ctx.fill()
   } else if (e.kind === 'swarmer') {
     ctx.moveTo(0, -e.radius)
-    ctx.lineTo(e.radius, e.radius)
-    ctx.lineTo(-e.radius, e.radius)
+    ctx.lineTo(e.radius * 0.9, e.radius * 0.85)
+    ctx.lineTo(0, e.radius * 0.35)
+    ctx.lineTo(-e.radius * 0.9, e.radius * 0.85)
     ctx.closePath()
-    ctx.stroke()
+    ctx.globalAlpha = 0.85
+    ctx.fill()
+    ctx.globalAlpha = 1
   } else if (e.kind === 'needle') {
-    ctx.moveTo(0, -e.radius)
-    ctx.lineTo(e.radius, 0)
+    ctx.moveTo(0, -e.radius * 1.15)
+    ctx.lineTo(e.radius * 0.7, 0)
     ctx.lineTo(0, e.radius)
-    ctx.lineTo(-e.radius, 0)
+    ctx.lineTo(-e.radius * 0.7, 0)
     ctx.closePath()
-    ctx.stroke()
+    ctx.globalAlpha = 0.88
+    ctx.fill()
+    ctx.globalAlpha = 1
   } else if (e.kind === 'mortar') {
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 6
       const x = Math.cos(a) * e.radius
       const y = Math.sin(a) * e.radius
       if (i === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
     ctx.closePath()
-    ctx.stroke()
+    ctx.globalAlpha = 0.8
+    ctx.fill()
+    ctx.globalAlpha = 1
+    ctx.fillStyle = '#05010a'
+    ctx.beginPath()
+    ctx.arc(0, 0, e.radius * 0.32, 0, Math.PI * 2)
+    ctx.fill()
   } else if (e.kind === 'interceptor') {
-    ctx.moveTo(e.radius, 0)
-    ctx.lineTo(-e.radius, e.radius * 0.7)
-    ctx.lineTo(-e.radius * 0.3, 0)
-    ctx.lineTo(-e.radius, -e.radius * 0.7)
+    ctx.moveTo(e.radius * 1.15, 0)
+    ctx.lineTo(-e.radius * 0.2, e.radius * 0.75)
+    ctx.lineTo(-e.radius, e.radius * 0.35)
+    ctx.lineTo(-e.radius * 0.35, 0)
+    ctx.lineTo(-e.radius, -e.radius * 0.35)
+    ctx.lineTo(-e.radius * 0.2, -e.radius * 0.75)
     ctx.closePath()
-    ctx.stroke()
+    ctx.globalAlpha = 0.88
+    ctx.fill()
+    ctx.globalAlpha = 1
   } else {
-    ctx.moveTo(-e.radius, 0)
-    ctx.lineTo(e.radius * 1.3, 0)
-    ctx.moveTo(e.radius * 0.4, -e.radius * 0.6)
-    ctx.lineTo(e.radius * 1.3, 0)
-    ctx.lineTo(e.radius * 0.4, e.radius * 0.6)
-    ctx.stroke()
+    ctx.moveTo(-e.radius, -e.radius * 0.35)
+    ctx.lineTo(e.radius * 0.2, -e.radius * 0.35)
+    ctx.lineTo(e.radius * 1.35, 0)
+    ctx.lineTo(e.radius * 0.2, e.radius * 0.35)
+    ctx.lineTo(-e.radius, e.radius * 0.35)
+    ctx.closePath()
+    ctx.globalAlpha = 0.9
+    ctx.fill()
+    ctx.globalAlpha = 1
+    ctx.fillStyle = '#05010a'
+    ctx.fillRect(e.radius * 0.15, -1.4, e.radius * 0.9, 2.8)
   }
   if (e.shield > 0) {
     ctx.beginPath()

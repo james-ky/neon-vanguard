@@ -86,14 +86,14 @@ button.on {
 button:disabled { opacity: 0.4; }
 
 .panel {
-  background: var(--panel);
+  background: linear-gradient(180deg, rgba(12, 16, 32, 0.9), rgba(8, 10, 22, 0.82));
   border: 1px solid var(--line);
   border-radius: 18px;
-  box-shadow: 0 0 30px rgba(0, 255, 240, 0.08);
-  backdrop-filter: blur(10px);
+  box-shadow: 0 0 30px rgba(0, 255, 240, 0.08), inset 0 1px 0 rgba(255,255,255,0.05);
+  backdrop-filter: blur(12px);
 }
 
-.hangar {
+.hangar, .map-screen, .skills-screen {
   position: absolute;
   inset: 0;
   overflow: auto;
@@ -104,6 +104,45 @@ button:disabled { opacity: 0.4; }
   flex-direction: column;
   gap: 12px;
 }
+
+.skills-screen { overflow: hidden; }
+.skills-scroll {
+  overflow: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 18px;
+  min-height: 0;
+  flex: 1;
+}
+
+.screen-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.sticky-head { flex: 0 0 auto; }
+.screen-head .brand { font-size: clamp(18px, 5vw, 28px); }
+
+.menu-row button, .settings-row button { flex: 1 1 120px; }
+
+.vol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 255, 240, 0.06);
+  color: var(--muted);
+  pointer-events: auto;
+}
+.vol input { width: 110px; accent-color: var(--cyan); }
+
+.hangar-panel { padding: 14px; display: grid; gap: 10px; }
+.selected-level { letter-spacing: 0.04em; }
 
 .brand {
   font-family: Orbitron, sans-serif;
@@ -137,19 +176,14 @@ button:disabled { opacity: 0.4; }
   .ships { grid-template-columns: repeat(3, 1fr); }
   .mods { grid-template-columns: 1fr 1fr; }
   .tree { grid-template-columns: 1fr 1fr; }
-  .hangar-grid {
-    display: grid;
-    grid-template-columns: 1.1fr 0.9fr;
-    gap: 12px;
-  }
 }
 
 .card {
   text-align: left;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(10, 12, 24, 0.78);
+  background: linear-gradient(180deg, rgba(16, 18, 34, 0.92), rgba(10, 12, 24, 0.78));
 }
 
 .card.selected {
@@ -180,11 +214,15 @@ button:disabled { opacity: 0.4; }
   display: flex;
   gap: 8px;
   align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 16px;
+  background: rgba(5, 4, 14, 0.42);
+  border: 1px solid rgba(0, 255, 240, 0.16);
 }
 
 .bars { flex: 1; display: grid; gap: 6px; }
 .bar {
-  height: 12px;
+  height: 11px;
   border-radius: 99px;
   background: rgba(255,255,255,0.08);
   overflow: hidden;
@@ -306,4 +344,62 @@ button:disabled { opacity: 0.4; }
   width: 100%;
   min-height: 54px;
   font-size: 18px;
+}
+
+.skill-group h3, .tier-block h3, .hangar-panel h3 {
+  margin: 4px 0 8px;
+  font-family: Orbitron, sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+}
+
+.map-tiers { display: grid; gap: 14px; }
+.tier-block {
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(0, 255, 240, 0.18);
+  background: rgba(8, 10, 22, 0.55);
+}
+.tier-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.map-path {
+  width: 22px;
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--cyan), var(--magenta));
+  box-shadow: 0 0 10px rgba(0, 255, 240, 0.45);
+  flex: 0 0 22px;
+}
+.map-node {
+  min-width: 108px;
+  min-height: 84px;
+  flex: 1 1 108px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+}
+.map-node .node-slot {
+  font-family: Orbitron, sans-serif;
+  font-size: 11px;
+  color: var(--amber);
+  letter-spacing: 0.12em;
+}
+.map-node small { color: var(--muted); }
+.map-node.cleared { border-color: var(--lime); }
+.map-node.selected { border-color: var(--cyan); box-shadow: 0 0 16px rgba(0, 255, 240, 0.28); }
+.map-detail { padding: 14px; display: grid; gap: 8px; }
+.map-detail h3, .map-detail p { margin: 0; }
+
+@media (max-width: 520px) {
+  .map-path { display: none; }
+  .map-node { flex: 1 1 calc(50% - 8px); }
+  .map-node:last-child { flex-basis: 100%; }
 }

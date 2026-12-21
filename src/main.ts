@@ -1,6 +1,7 @@
 import './style.css'
 import { GameAudio } from './game/audio'
-import { HANGAR_NODES, hangarCost } from './game/content'
+import { LEVELS, isLevelUnlocked } from './game/content'
+import { tryBuyUpgrade } from './game/hangar'
 import { Input } from './game/input'
 import { bankRun, loadSave, writeSave } from './game/persist'
 import { drawSticks, renderWorld } from './game/render'
@@ -12,9 +13,10 @@ import {
   forceEnd,
   gainXp,
   rerollDraft,
+  setWorldView,
   stepWorld,
 } from './game/world'
-import type { AppPhase, SaveData, World, ZoomMode } from './game/types'
+import type { AppPhase, LevelId, SaveData, World, ZoomMode } from './game/types'
 import { renderUi } from './ui'
 
 const canvasNode = document.querySelector<HTMLCanvasElement>('#game')
@@ -38,11 +40,13 @@ let hudStamp = ''
 const STEP = 1 / 60
 const audio = new GameAudio()
 audio.setMuted(save.settings.mute)
+audio.setMusicMute(save.settings.musicMute)
+audio.setMusicVolume(save.settings.musicVolume)
 const input = new Input(canvas, save.settings)
-const stars = Array.from({ length: 90 }, () => ({
-  x: Math.random() * 2000,
-  y: Math.random() * 2000,
-  z: 0.3 + Math.random() * 0.7,
+const stars = Array.from({ length: 140 }, () => ({
+  x: Math.random() * 2400,
+  y: Math.random() * 2400,
+  z: 0.25 + Math.random() * 0.75,
 }))
 
 function persist(): void {
@@ -57,9 +61,11 @@ function resize(): void {
   canvas.height = Math.floor(h * dpr)
   canvas.style.width = `${w}px`
   canvas.style.height = `${h}px`
+  if (world) setWorldView(world, w, h, save.settings.zoom)
 }
 
 function unlockAudio(): void {
+  audio.startMusic()
   void audio.unlock()
 }
 
@@ -85,7 +91,7 @@ function refreshHud(): void {
   if (meta) {
     const m = Math.floor(world.time / 60)
     const s = Math.floor(world.time % 60)
-    meta.textContent = `${world.shipId.toUpperCase()} · LV ${p.level} · ${m}:${s.toString().padStart(2, '0')} · Kills ${world.kills}`
+    meta.textContent = `${world.shipId.toUpperCase()} · ${LEVELS[world.levelId].name} · LV ${p.level} · ${m}:${s.toString().padStart(2, '0')} · Kills ${world.kills}`
   }
   if (skill) skill.textContent = p.skillCd <= 0 ? 'READY' : p.skillCd.toFixed(1)
   const banner = uiRoot.querySelector('[data-testid="boss-banner"]')
@@ -95,11 +101,16 @@ function refreshHud(): void {
 
 function startRun(): void {
   unlockAudio()
+  if (!isLevelUnlocked(save.clearedLevels, save.selectedLevel)) save.selectedLevel = 't1-drift'
   world = createWorld({
     shipId: save.selectedShip,
-    sectorId: save.selectedSector,
+    sectorId: LEVELS[save.selectedLevel].sectorId,
+    levelId: save.selectedLevel,
     modifiers: save.modifiers,
     hangar: save.upgrades,
+    viewW: window.innerWidth,
+    viewH: window.innerHeight,
+    zoom: save.settings.zoom,
   })
   phase = 'playing'
   banishMode = false
@@ -108,7 +119,7 @@ function startRun(): void {
 
 function finishRun(): void {
   if (!world) return
-  save = bankRun(save, world.shardsEarned, world.kills, world.time, world.victory)
+  save = bankRun(save, world.shardsEarned, world.kills, world.time, world.victory, world.levelId)
   persist()
 }
 
@@ -120,6 +131,20 @@ function cycleZoom(z: ZoomMode): ZoomMode {
 
 const handlers = {
   onStart: () => startRun(),
+  onOpenMap: () => {
+    unlockAudio()
+    phase = 'map'
+    syncUi()
+  },
+  onOpenSkills: () => {
+    unlockAudio()
+    phase = 'skills'
+    syncUi()
+  },
+  onBackHangar: () => {
+    phase = 'hangar'
+    syncUi()
+  },
   onSelectShip: (id: SaveData['selectedShip']) => {
     if (!save.unlockedShips.includes(id)) {
       const node = id === 'aegis' ? 'unlock_aegis' : 'unlock_specter'
@@ -130,9 +155,12 @@ const handlers = {
     persist()
     syncUi()
   },
-  onSelectSector: (id: SaveData['selectedSector']) => {
-    save.selectedSector = id
+  onSelectLevel: (id: LevelId) => {
+    if (!isLevelUnlocked(save.clearedLevels, id)) return
+    save.selectedLevel = id
+    save.selectedSector = LEVELS[id].sectorId
     persist()
+    audio.ui()
     syncUi()
   },
   onToggleMod: (id: SaveData['modifiers'][number]) => {
@@ -141,17 +169,8 @@ const handlers = {
     syncUi()
   },
   onBuy: (id: string) => {
-    const node = HANGAR_NODES.find((n) => n.id === id)
-    if (!node) return
-    if (node.requires && (save.upgrades[node.requires] ?? 0) <= 0) return
-    const rank = save.upgrades[id] ?? 0
-    if (rank >= node.max) return
-    const cost = hangarCost(node, rank)
-    if (save.shards < cost) return
-    save.shards -= cost
-    save.upgrades[id] = rank + 1
-    if (id === 'unlock_aegis' && !save.unlockedShips.includes('aegis')) save.unlockedShips.push('aegis')
-    if (id === 'unlock_specter' && !save.unlockedShips.includes('specter')) save.unlockedShips.push('specter')
+    const result = tryBuyUpgrade(save, id)
+    if (!result.ok) return
     persist()
     audio.ui()
     syncUi()
@@ -206,13 +225,20 @@ const handlers = {
     phase = 'hangar'
     syncUi()
   },
-  onToggle: (key: 'twinStick' | 'mute' | 'reducedMotion' | 'zoom') => {
+  onToggle: (key: 'twinStick' | 'mute' | 'musicMute' | 'reducedMotion' | 'zoom') => {
     if (key === 'zoom') save.settings.zoom = cycleZoom(save.settings.zoom)
     else save.settings[key] = !save.settings[key]
     input.setSettings(save.settings)
     audio.setMuted(save.settings.mute)
+    audio.setMusicMute(save.settings.musicMute)
+    if (world) setWorldView(world, window.innerWidth, window.innerHeight, save.settings.zoom)
     persist()
     syncUi()
+  },
+  onMusicVolume: (volume: number) => {
+    save.settings.musicVolume = Math.max(0, Math.min(1, volume))
+    audio.setMusicVolume(save.settings.musicVolume)
+    persist()
   },
   onSkill: () => {
     unlockAudio()
@@ -254,6 +280,7 @@ function frame(now: number): void {
   }
 
   if (world && (phase === 'playing' || phase === 'draft' || phase === 'paused')) {
+    setWorldView(world, window.innerWidth, window.innerHeight, save.settings.zoom)
     if (phase === 'playing') {
       acc += dt
       while (acc >= STEP) {
@@ -280,20 +307,36 @@ function frame(now: number): void {
 
   const dpr = Math.min(2, window.devicePixelRatio || 1)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  if (world && phase !== 'hangar') {
+  if (world && phase !== 'hangar' && phase !== 'map' && phase !== 'skills') {
     renderWorld(ctx, world, window.innerWidth, window.innerHeight, save.settings, stars, dpr)
     drawSticks(ctx, input.moveStick, input.aimStick, 1)
   } else {
     ctx.fillStyle = '#05010a'
     ctx.fillRect(0, 0, window.innerWidth, window.innerHeight)
+    const g = ctx.createRadialGradient(window.innerWidth * 0.5, window.innerHeight * 0.4, 20, window.innerWidth * 0.5, window.innerHeight * 0.5, Math.max(window.innerWidth, window.innerHeight) * 0.7)
+    g.addColorStop(0, '#160a24')
+    g.addColorStop(1, '#05010a')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, window.innerWidth, window.innerHeight)
+    for (const s of stars) {
+      ctx.fillStyle = `rgba(180, 240, 255, ${0.18 + s.z * 0.4})`
+      ctx.fillRect(s.x % window.innerWidth, s.y % window.innerHeight, s.z > 0.7 ? 2 : 1, s.z > 0.7 ? 2 : 1)
+    }
   }
   requestAnimationFrame(frame)
 }
 
 window.addEventListener('resize', resize)
 window.addEventListener('pointerdown', unlockAudio, { once: false })
+window.addEventListener('touchstart', unlockAudio, { once: false, passive: true })
+window.addEventListener('keydown', unlockAudio, { once: false })
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && phase === 'playing') handlers.onPause()
+  if (document.hidden) {
+    audio.pauseMusic()
+    if (phase === 'playing') handlers.onPause()
+  } else {
+    audio.resumeMusic()
+  }
 })
 
 if ('serviceWorker' in navigator) {
@@ -341,6 +384,8 @@ window.__nv = {
     draft: world?.draft.map((d) => d.name) ?? [],
     x: world?.player.x ?? 0,
     y: world?.player.y ?? 0,
+    selectedLevel: save.selectedLevel,
+    beams: world?.beams.length ?? 0,
   }),
 }
 

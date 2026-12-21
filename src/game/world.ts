@@ -1,14 +1,15 @@
 import {
   BOSS_NAMES,
-  SECTORS,
+  LEVELS,
   SHIPS,
   WEAPONS,
   bossAggro,
+  defaultLevelForSector,
   modifierShardMul,
   telegraphScale,
   xpForLevel,
 } from './content'
-import { ang, circlesHit, clamp, dist, norm, pointSegDist } from './math'
+import { ang, cameraScale, circlesHit, clamp, dist, norm, pointSegDist, rayRectExit, viewportWorldBounds } from './math'
 import { Rng } from './rng'
 import { computeDerived, rank, refreshPlayerStats } from './stats'
 import { applyDraft, banishOption, rollDraft, skipDraft } from './upgrades'
@@ -17,6 +18,7 @@ import type {
   Enemy,
   EnemyKind,
   FrameInput,
+  LevelId,
   Mine,
   ModifierId,
   Projectile,
@@ -24,6 +26,7 @@ import type {
   ShipId,
   WeaponInst,
   World,
+  ZoomMode,
 } from './types'
 
 const MAX_ENEMIES = 170
@@ -37,6 +40,10 @@ export interface RunConfig {
   modifiers: ModifierId[]
   hangar: Record<string, number>
   seed?: number
+  levelId?: LevelId
+  viewW?: number
+  viewH?: number
+  zoom?: ZoomMode
 }
 
 function nid(world: World): number {
@@ -48,6 +55,27 @@ function rngOf(world: World): Rng {
   return new Rng((world.seed + Math.floor(world.time * 1000) + world.nextId * 17) >>> 0)
 }
 
+export function setWorldView(world: World, viewW: number, viewH: number, zoom: ZoomMode = world.zoom): void {
+  world.viewW = Math.max(1, viewW)
+  world.viewH = Math.max(1, viewH)
+  world.zoom = zoom
+  world.camScale = cameraScale(world.viewW, world.viewH, zoom)
+}
+
+export function viewportBounds(world: World): { left: number; top: number; right: number; bottom: number } {
+  return viewportWorldBounds(world.player.x, world.player.y, world.viewW, world.viewH, world.camScale)
+}
+
+export function enemyBeamEndpoint(world: World, x: number, y: number, angle: number): { x: number; y: number } {
+  const bounds = viewportBounds(world)
+  const dx = Math.cos(angle)
+  const dy = Math.sin(angle)
+  const hit = rayRectExit(x, y, dx, dy, bounds.left, bounds.top, bounds.right, bounds.bottom)
+  if (hit && hit.t > 8) return { x: hit.x, y: hit.y }
+  const fallback = Math.hypot(world.viewW, world.viewH) / Math.max(0.05, world.camScale) + 80
+  return { x: x + dx * fallback, y: y + dy * fallback }
+}
+
 export function createWorld(cfg: RunConfig): World {
   const ship = SHIPS[cfg.shipId]
   const derived = computeDerived({
@@ -57,11 +85,21 @@ export function createWorld(cfg: RunConfig): World {
     weapons: [],
   })
   const starter: WeaponInst = { id: ship.starter, level: 1, evolved: false, cd: 0.2 }
+  const levelId = cfg.levelId ?? defaultLevelForSector(cfg.sectorId)
+  const level = LEVELS[levelId]
+  const viewW = cfg.viewW ?? 390
+  const viewH = cfg.viewH ?? 844
+  const zoom = cfg.zoom ?? 'normal'
   const world: World = {
     seed: cfg.seed ?? ((Math.random() * 1e9) | 0),
     time: 0,
-    sectorId: cfg.sectorId,
+    sectorId: level.sectorId,
+    levelId,
     shipId: cfg.shipId,
+    viewW,
+    viewH,
+    camScale: cameraScale(viewW, viewH, zoom),
+    zoom,
     modifiers: [...cfg.modifiers],
     hangar: { ...cfg.hangar },
     player: {
@@ -103,6 +141,7 @@ export function createWorld(cfg: RunConfig): World {
     numbers: [],
     telegraphs: [],
     hazards: [],
+    beams: [],
     orbiters: [],
     mines: [],
     events: [],
@@ -143,8 +182,9 @@ function spawnPos(world: World, rng: Rng, pad = 420): { x: number; y: number } {
   return { x: world.player.x + Math.cos(a) * r, y: world.player.y + Math.sin(a) * r }
 }
 
-function enemyTemplate(kind: EnemyKind, elite: boolean, t: number) {
-  const scale = 1 + t / 180
+function enemyTemplate(kind: EnemyKind, elite: boolean, t: number, levelId: LevelId) {
+  const level = LEVELS[levelId]
+  const scale = (1 + t / 180) * level.hpMul
   const table = {
     swarmer: { hp: 14, speed: 92, radius: 10, damage: 8, xp: 2, color: '#ff4ad2' },
     needle: { hp: 28, speed: 58, radius: 13, damage: 10, xp: 4, color: '#ff9ae6' },
@@ -155,9 +195,9 @@ function enemyTemplate(kind: EnemyKind, elite: boolean, t: number) {
   const eliteMul = elite ? 2.3 : 1
   return {
     hp: table.hp * scale * eliteMul,
-    speed: table.speed * (elite ? 1.12 : 1),
+    speed: table.speed * (elite ? 1.12 : 1) * (1 + (level.tier - 1) * 0.04),
     radius: table.radius * (elite ? 1.25 : 1),
-    damage: table.damage * (elite ? 1.25 : 1),
+    damage: table.damage * (elite ? 1.25 : 1) * level.damageMul,
     xp: table.xp * (elite ? 3 : 1),
     color: elite ? '#ffffff' : table.color,
   }
@@ -167,7 +207,7 @@ export function spawnEnemy(world: World, kind: EnemyKind, elite: boolean): Enemy
   if (world.enemies.length >= MAX_ENEMIES) return null
   const rng = rngOf(world)
   const pos = spawnPos(world, rng)
-  const t = enemyTemplate(kind, elite, world.time)
+  const t = enemyTemplate(kind, elite, world.time, world.levelId)
   const shielded = elite && world.modifiers.includes('shielded')
   const enemy: Enemy = {
     id: nid(world),
@@ -201,7 +241,12 @@ export function spawnEnemy(world: World, kind: EnemyKind, elite: boolean): Enemy
 
 export function spawnBoss(world: World, id: BossId): Enemy {
   const aggro = bossAggro(world.modifiers)
-  const hp = (id === 'monolith' ? 1650 : 1480) * (1 + world.endlessCycle * 0.35) * (world.modifiers.includes('enraged') ? 1.18 : 1)
+  const level = LEVELS[world.levelId]
+  const hp =
+    (id === 'monolith' ? 1650 : 1480) *
+    level.hpMul *
+    (1 + world.endlessCycle * 0.35) *
+    (world.modifiers.includes('enraged') ? 1.18 : 1)
   const pos = spawnPos(world, rngOf(world), 380)
   const boss: Enemy = {
     id: nid(world),
@@ -217,7 +262,7 @@ export function spawnBoss(world: World, id: BossId): Enemy {
     shield: world.modifiers.includes('shielded') ? hp * 0.12 : 0,
     radius: id === 'monolith' ? 46 : 38,
     speed: (id === 'monolith' ? 46 : 62) * aggro,
-    damage: 22 * aggro,
+    damage: 22 * aggro * level.damageMul,
     xp: 80,
     color: id === 'monolith' ? '#ff6b4a' : '#c8b6ff',
     flash: 0,
@@ -357,9 +402,9 @@ function killEnemy(world: World, enemy: Enemy): void {
 }
 
 function maybeFinishSector(world: World): void {
-  if (world.sectorId === 'endless') return
-  const sector = SECTORS[world.sectorId]
-  if (world.bossesSpawned.length >= sector.bosses.length && !world.bossAlive) {
+  if (world.levelId === 'endless' || world.sectorId === 'endless') return
+  const level = LEVELS[world.levelId]
+  if (world.bossesSpawned.length >= level.bosses.length && !world.bossAlive) {
     world.victory = true
     world.over = true
     world.events.push({ type: 'win' })
@@ -370,7 +415,7 @@ function maybeFinishSector(world: World): void {
 function settleShards(world: World): void {
   const salvage = 1 + rank(world.hangar, 'salvage') * 0.08
   const raw = 8 + world.kills * 0.18 + world.time * 0.12 + (world.victory ? 28 : 0) + world.shardsEarned
-  world.shardsEarned = Math.floor(raw * modifierShardMul(world.modifiers) * salvage)
+  world.shardsEarned = Math.floor(raw * modifierShardMul(world.modifiers) * salvage * LEVELS[world.levelId].shardMul)
 }
 
 export function hurtPlayer(world: World, amount: number): void {
@@ -970,12 +1015,13 @@ function tickEnemy(world: World, e: Enemy, dt: number): void {
       e.state = 'tell'
       e.timer = telegraphLife(world, 0.85)
       e.angle = ang(p.x - e.x, p.y - e.y)
+      const end = enemyBeamEndpoint(world, e.x, e.y, e.angle)
       world.telegraphs.push({
         kind: 'line',
         x: e.x,
         y: e.y,
-        x2: e.x + Math.cos(e.angle) * 640,
-        y2: e.y + Math.sin(e.angle) * 640,
+        x2: end.x,
+        y2: end.y,
         r: 0,
         life: e.timer,
         maxLife: e.timer,
@@ -987,10 +1033,11 @@ function tickEnemy(world: World, e: Enemy, dt: number): void {
       e.angle = ang(p.x - e.x, p.y - e.y)
       const tel = world.telegraphs.find((t) => t.owner === e.id)
       if (tel) {
+        const end = enemyBeamEndpoint(world, e.x, e.y, e.angle)
         tel.x = e.x
         tel.y = e.y
-        tel.x2 = e.x + Math.cos(e.angle) * 640
-        tel.y2 = e.y + Math.sin(e.angle) * 640
+        tel.x2 = end.x
+        tel.y2 = end.y
         tel.color = e.timer < tel.maxLife * 0.35 ? '#ff3355' : '#ffb020'
       }
       if (e.timer <= 0) {
@@ -1064,12 +1111,13 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
     if (e.aux <= 0) {
       const life = telegraphLife(world, e.phase >= 2 ? 0.7 : 0.95)
       const a = ang(p.x - e.x, p.y - e.y)
+      const end = enemyBeamEndpoint(world, e.x, e.y, a)
       world.telegraphs.push({
         kind: 'beam',
         x: e.x,
         y: e.y,
-        x2: e.x + Math.cos(a) * 720,
-        y2: e.y + Math.sin(a) * 720,
+        x2: end.x,
+        y2: end.y,
         r: 0,
         life,
         maxLife: life,
@@ -1078,12 +1126,13 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
         owner: e.id,
       })
       if (e.phase >= 3) {
+        const endB = enemyBeamEndpoint(world, e.x, e.y, a + 0.7)
         world.telegraphs.push({
           kind: 'beam',
           x: e.x,
           y: e.y,
-          x2: e.x + Math.cos(a + 0.7) * 720,
-          y2: e.y + Math.sin(a + 0.7) * 720,
+          x2: endB.x,
+          y2: endB.y,
           r: 0,
           life,
           maxLife: life,
@@ -1156,25 +1205,55 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
   }
 }
 
+function refreshBeamTelegraphs(world: World): void {
+  for (const t of world.telegraphs) {
+    if (t.kind !== 'beam' || t.owner <= 0 || t.life <= 0) continue
+    const owner = world.enemies.find((e) => e.id === t.owner)
+    if (!owner || owner.hp <= 0) continue
+    const angle = ang(t.x2 - t.x, t.y2 - t.y)
+    const end = enemyBeamEndpoint(world, owner.x, owner.y, angle)
+    t.x = owner.x
+    t.y = owner.y
+    t.x2 = end.x
+    t.y2 = end.y
+  }
+}
+
+function spawnBeamShot(world: World, t: { x: number; y: number; x2: number; y2: number; width: number; owner: number }, damage: number): void {
+  world.beams.push({
+    x: t.x,
+    y: t.y,
+    x2: t.x2,
+    y2: t.y2,
+    width: t.width,
+    life: 0.22,
+    maxLife: 0.22,
+    damage,
+    color: '#ff3355',
+    owner: t.owner,
+    hit: false,
+  })
+  addParticle(world, t.x, t.y, '#ffb020', 8, 90, 'flash')
+}
+
 function resolveBossTelegraphs(world: World): void {
   for (const t of world.telegraphs) {
     if (t.life > 0) continue
     if (t.kind === 'beam' && t.owner > 0) {
       const owner = world.enemies.find((e) => e.id === t.owner)
       if (!owner || owner.hp <= 0) continue
+      const angle = ang(t.x2 - t.x, t.y2 - t.y)
+      const end = enemyBeamEndpoint(world, owner.x, owner.y, angle)
+      t.x = owner.x
+      t.y = owner.y
+      t.x2 = end.x
+      t.y2 = end.y
+      spawnBeamShot(world, t, owner.damage)
       if (pointSegDist(world.player.x, world.player.y, t.x, t.y, t.x2, t.y2) < world.player.radius + t.width * 0.5) {
         hurtPlayer(world, owner.damage)
+        const shot = world.beams[world.beams.length - 1]
+        if (shot) shot.hit = true
       }
-      world.hazards.push({
-        x: (t.x + t.x2) / 2,
-        y: (t.y + t.y2) / 2,
-        r: 4,
-        maxR: 10,
-        damage: 0,
-        life: 0.12,
-        friendly: true,
-        color: '#ff3355',
-      })
     }
     if (t.kind === 'ring' && t.owner > 0) {
       const owner = world.enemies.find((e) => e.id === t.owner && e.boss)
@@ -1263,6 +1342,26 @@ function tickProjectiles(world: World, dt: number): void {
   world.projectiles = world.projectiles.filter((p) => p.life > 0)
 }
 
+function tickBeams(world: World, dt: number): void {
+  for (const beam of world.beams) {
+    beam.life -= dt
+    const owner = world.enemies.find((e) => e.id === beam.owner)
+    if (owner && owner.hp > 0) {
+      const angle = ang(beam.x2 - beam.x, beam.y2 - beam.y)
+      const end = enemyBeamEndpoint(world, owner.x, owner.y, angle)
+      beam.x = owner.x
+      beam.y = owner.y
+      beam.x2 = end.x
+      beam.y2 = end.y
+    }
+    if (!beam.hit && pointSegDist(world.player.x, world.player.y, beam.x, beam.y, beam.x2, beam.y2) < world.player.radius + beam.width * 0.5) {
+      hurtPlayer(world, beam.damage)
+      beam.hit = true
+    }
+  }
+  world.beams = world.beams.filter((b) => b.life > 0)
+}
+
 function tickHazards(world: World, dt: number): void {
   for (const h of world.hazards) {
     h.life -= dt
@@ -1348,9 +1447,9 @@ export function doBanish(world: World, index: number): boolean {
 }
 
 function director(world: World, dt: number): void {
-  const sector = SECTORS[world.sectorId]
+  const level = LEVELS[world.levelId]
   const hyper = world.modifiers.includes('hyperswarm')
-  let rate = 1.15 + world.time * 0.018
+  let rate = (1.15 + world.time * 0.018) * level.spawnMul
   if (world.sectorId === 'graveyard') rate += 0.25
   if (world.sectorId === 'gate') rate += 0.4
   if (world.sectorId === 'endless') rate += 0.2 + world.endlessCycle * 0.15
@@ -1362,13 +1461,13 @@ function director(world: World, dt: number): void {
     const t = world.time
     const rng = rngOf(world)
     let kind: EnemyKind = 'swarmer'
-    if (t > 28 && rng.chance(0.28)) kind = 'needle'
-    if (t > 55 && rng.chance(0.18)) kind = 'interceptor'
-    if (t > 80 && rng.chance(0.14)) kind = 'mortar'
-    if (t > 100 && rng.chance(0.12)) kind = 'sniper'
+    if (t > level.unlockNeedle && rng.chance(0.28)) kind = 'needle'
+    if (t > level.unlockInterceptor && rng.chance(0.18)) kind = 'interceptor'
+    if (t > level.unlockMortar && rng.chance(0.14)) kind = 'mortar'
+    if (t > level.unlockSniper && rng.chance(0.12)) kind = 'sniper'
     if (world.sectorId === 'graveyard' && rng.chance(0.2)) kind = rng.pick(['needle', 'sniper', 'mortar'] as const)
     if (world.sectorId === 'gate' && rng.chance(0.22)) kind = rng.pick(['interceptor', 'sniper', 'mortar'] as const)
-    const elite = t > 70 && rng.chance(0.08 + t / 2000)
+    const elite = t > 70 && rng.chance(0.08 + t / 2000 + level.eliteBonus)
     const pack = kind === 'swarmer' ? (hyper ? 4 : 2) : 1
     for (let i = 0; i < pack; i++) spawnEnemy(world, kind, elite && i === 0)
   }
@@ -1387,9 +1486,9 @@ function director(world: World, dt: number): void {
     return
   }
 
-  for (let i = 0; i < sector.bosses.length; i++) {
-    const id = sector.bosses[i] as BossId
-    const at = sector.bossTimes[i] as number
+  for (let i = 0; i < level.bosses.length; i++) {
+    const id = level.bosses[i] as BossId
+    const at = level.bossTimes[i] as number
     if (world.time >= at - 7 && world.time < at && !world.bossesSpawned.includes(id) && world.warningTime <= 0) {
       world.warning = `${BOSS_NAMES[id]} APPROACHING`
       world.warningTime = 3
@@ -1413,6 +1512,7 @@ function tickFx(world: World, dt: number): void {
     n.y -= 28 * dt
   }
   world.numbers = world.numbers.filter((n) => n.life > 0)
+  refreshBeamTelegraphs(world)
   for (const t of world.telegraphs) t.life -= dt
   resolveBossTelegraphs(world)
   world.telegraphs = world.telegraphs.filter((t) => t.life > 0)
@@ -1452,6 +1552,7 @@ export function stepWorld(world: World, input: FrameInput, dt: number): void {
   director(world, dt)
   for (const e of world.enemies) tickEnemy(world, e, dt)
   tickProjectiles(world, dt)
+  tickBeams(world, dt)
   tickHazards(world, dt)
   contactDamage(world)
   tickPickups(world, dt)

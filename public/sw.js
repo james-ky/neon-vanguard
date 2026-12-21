@@ -1,4 +1,4 @@
-const CACHE = 'neon-vanguard-v1'
+const CACHE = 'neon-vanguard-v2'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './apple-touch-icon.png']
 
 self.addEventListener('install', (event) => {
