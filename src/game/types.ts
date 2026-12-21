@@ -40,6 +40,10 @@ export type ModifierId = 'hyperswarm' | 'shielded' | 'volatile' | 'enraged' | 't
 export type ZoomMode = 'close' | 'normal' | 'wide'
 export type AppPhase = 'hangar' | 'map' | 'skills' | 'playing' | 'draft' | 'paused' | 'results'
 export type DraftKind = 'weapon' | 'passive' | 'evolve' | 'heal' | 'shards'
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary'
+export type MusicTrackId = 'neon-sunset' | 'void-runner' | 'starlight-monolith'
+export type MusicTrackPref = 'auto' | MusicTrackId
+export type HitKind = 'none' | 'shield' | 'hull'
 
 export interface Vec2 {
   x: number
@@ -140,6 +144,7 @@ export interface Settings {
   mute: boolean
   musicMute: boolean
   musicVolume: number
+  musicTrack: MusicTrackPref
 }
 
 export interface SaveData {
@@ -166,6 +171,7 @@ export interface WeaponInst {
   level: number
   evolved: boolean
   cd: number
+  dmgMul: number
 }
 
 export interface Player {
@@ -183,6 +189,7 @@ export interface Player {
   damageMul: number
   fireMul: number
   crit: number
+  critMul: number
   magnet: number
   xpMul: number
   skillCdMax: number
@@ -198,6 +205,7 @@ export interface Player {
   xpToNext: number
   weapons: WeaponInst[]
   passives: Partial<Record<PassiveId, number>>
+  passivePower: Partial<Record<PassiveId, number>>
   trail: Vec2[]
 }
 
@@ -343,10 +351,26 @@ export interface DraftOption {
   desc: string
   color: string
   level: number
+  rarity?: Rarity
+  bonus?: string
 }
 
 export interface GameEvent {
-  type: 'fire' | 'pop' | 'xp' | 'level' | 'boss' | 'dash' | 'hit' | 'explode' | 'ui' | 'evolve' | 'win' | 'lose'
+  type:
+    | 'fire'
+    | 'pop'
+    | 'xp'
+    | 'level'
+    | 'boss'
+    | 'dash'
+    | 'hit'
+    | 'hitShield'
+    | 'hitHull'
+    | 'explode'
+    | 'ui'
+    | 'evolve'
+    | 'win'
+    | 'lose'
   x?: number
   y?: number
   n?: number
@@ -395,6 +419,7 @@ export interface World {
   skips: number
   banished: string[]
   draft: DraftOption[]
+  draftNonce: number
   paused: boolean
   over: boolean
   victory: boolean
@@ -403,6 +428,8 @@ export interface World {
   warning: string
   warningTime: number
   shake: number
+  hitVignette: number
+  hitKind: HitKind
   hitstop: number
   combo: number
   comboTime: number

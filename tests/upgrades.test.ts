@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { WEAPONS } from '../src/game/content'
 import { Rng } from '../src/game/rng'
-import { applyDraft, banishOption, buildPool, canEvolve, evolutionReady, rollDraft } from '../src/game/upgrades'
-import { createWorld } from '../src/game/world'
+import { applyDraft, banishOption, buildPool, canEvolve, decorateDraftOption, evolutionReady, rollDraft } from '../src/game/upgrades'
+import { createWorld, gainXp, rerollDraft } from '../src/game/world'
+import { RARITY_MULT } from '../src/game/rarity'
 
 function fresh() {
   return createWorld({
@@ -62,6 +63,56 @@ describe('upgrade drafts and synergies', () => {
     expect(draft[0]?.kind).toBe('evolve')
     applyDraft(world, draft[0]!)
     expect(world.player.weapons[0]?.evolved).toBe(true)
+  })
+
+  it('shows scaled numeric crit chance bonuses on targeting cards', () => {
+    const world = fresh()
+    const common = decorateDraftOption(
+      world,
+      { kind: 'passive', id: 'targeting', name: 'Targeting Computer', desc: '', color: '#fff', level: 1 },
+      'common',
+    )
+    const legendary = decorateDraftOption(
+      world,
+      { kind: 'passive', id: 'targeting', name: 'Targeting Computer', desc: '', color: '#fff', level: 1 },
+      'legendary',
+    )
+    expect(common.bonus).toMatch(/\+\d+% Crit Chance/)
+    expect(common.desc).toMatch(/\d+% → \d+% crit chance/)
+    expect(legendary.bonus).toMatch(/\+\d+% Crit Chance/)
+    const commonPct = Number(common.bonus?.match(/\+(\d+)%/)?.[1] ?? 0)
+    const legendaryPct = Number(legendary.bonus?.match(/\+(\d+)%/)?.[1] ?? 0)
+    expect(commonPct).toBe(6)
+    expect(legendaryPct).toBe(Math.round(6 * RARITY_MULT.legendary))
+    expect(legendaryPct).toBeGreaterThan(commonPct)
+  })
+
+  it('rolls rarity tiers with numeric bonuses onto draft cards', () => {
+    const world = fresh()
+    const draft = rollDraft(world, new Rng(11), 3)
+    expect(draft).toHaveLength(3)
+    for (const card of draft) {
+      expect(card.rarity).toBeTruthy()
+      expect(['common', 'rare', 'epic', 'legendary']).toContain(card.rarity)
+      expect(card.bonus && card.bonus.length > 0).toBe(true)
+    }
+  })
+
+  it('rerolls a fresh draft, avoids identical repeats, and spends a charge', () => {
+    const world = fresh()
+    gainXp(world, world.player.xpToNext)
+    expect(world.draft).toHaveLength(3)
+    const before = world.draft.map((d) => `${d.kind}:${d.id}`).sort()
+    const charges = world.rerolls
+    expect(charges).toBeGreaterThan(0)
+    expect(rerollDraft(world)).toBe(true)
+    expect(world.rerolls).toBe(charges - 1)
+    expect(world.draft).toHaveLength(3)
+    const after = world.draft.map((d) => `${d.kind}:${d.id}`).sort()
+    expect(after.join('|')).not.toBe(before.join('|'))
+    expect(world.draft.every((card) => card.bonus)).toBe(true)
+    world.rerolls = 0
+    expect(rerollDraft(world)).toBe(false)
   })
 
   it('banishes an option from later pools', () => {

@@ -8,7 +8,11 @@ import {
   defaultLevelForSector,
   isLevelUnlocked,
 } from './content'
-import type { LevelId, ModifierId, SaveData, SectorId, Settings, ShipId } from './types'
+import type { LevelId, ModifierId, MusicTrackPref, SaveData, SectorId, Settings, ShipId } from './types'
+
+function isMusicTrack(v: unknown): v is MusicTrackPref {
+  return v === 'auto' || v === 'neon-sunset' || v === 'void-runner' || v === 'starlight-monolith'
+}
 
 export const SAVE_KEY = 'neon-vanguard-save-v1'
 
@@ -20,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mute: false,
   musicMute: false,
   musicVolume: 0.55,
+  musicTrack: 'auto',
 }
 
 export function defaultSave(): SaveData {
@@ -102,6 +107,7 @@ export function sanitizeSave(raw: unknown): SaveData {
     mute: Boolean(data.settings?.mute),
     musicMute: Boolean(data.settings?.musicMute),
     musicVolume,
+    musicTrack: isMusicTrack(data.settings?.musicTrack) ? data.settings.musicTrack : DEFAULT_SETTINGS.musicTrack,
   }
   const stats = {
     runs: Math.max(0, Math.floor(data.stats?.runs ?? 0)),

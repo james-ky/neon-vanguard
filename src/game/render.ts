@@ -111,17 +111,8 @@ export function renderWorld(
   ctx.fillStyle = g
   ctx.fillRect(0, 0, viewW, viewH)
 
-  ctx.save()
-  ctx.globalAlpha = 0.16
-  ctx.fillStyle = sector.tint
-  ctx.beginPath()
-  ctx.ellipse(viewW * 0.22, viewH * 0.28, viewW * 0.28, viewH * 0.16, 0.4, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#ff3cc8'
-  ctx.beginPath()
-  ctx.ellipse(viewW * 0.78, viewH * 0.7, viewW * 0.24, viewH * 0.14, -0.5, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
+  drawNebula(ctx, viewW * 0.2, viewH * 0.26, Math.min(viewW, viewH) * 0.46, hexAlpha(sector.tint, 0.34), hexAlpha(sector.tint, 0.12))
+  drawNebula(ctx, viewW * 0.8, viewH * 0.72, Math.min(viewW, viewH) * 0.42, 'rgba(255, 60, 200, 0.28)', 'rgba(120, 40, 180, 0.1)')
 
   ctx.save()
   for (const s of stars) {
@@ -361,10 +352,7 @@ export function renderWorld(
   ctx.restore()
   ctx.shadowBlur = 0
 
-  if (p.hitFlash > 0 && !reduced) {
-    ctx.fillStyle = `rgba(255, 80, 120, ${p.hitFlash * 0.38})`
-    ctx.fillRect(0, 0, viewW, viewH)
-  }
+  drawHitFeedback(ctx, world, viewW, viewH, reduced)
 
   const boss = livingBoss(world)
   if (boss) {
@@ -383,6 +371,70 @@ export function renderWorld(
   ctx.globalAlpha = 0.07
   ctx.fillRect(0, 0, viewW, viewH)
   ctx.globalAlpha = 1
+}
+
+function hexAlpha(hex: string, alpha: number): string {
+  const raw = hex.replace('#', '')
+  const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw
+  const n = Number.parseInt(full, 16)
+  if (!Number.isFinite(n)) return `rgba(0, 255, 240, ${alpha})`
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+function drawNebula(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  inner: string,
+  mid: string,
+): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, radius)
+  g.addColorStop(0, inner)
+  g.addColorStop(0.38, mid)
+  g.addColorStop(0.72, mid.replace(/[\d.]+\)$/, '0.04)'))
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = g
+  ctx.beginPath()
+  ctx.arc(x, y, radius, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function drawHitFeedback(
+  ctx: CanvasRenderingContext2D,
+  world: World,
+  viewW: number,
+  viewH: number,
+  reduced: boolean,
+): void {
+  const p = world.player
+  const vignette = world.hitVignette
+  if (vignette <= 0 && (p.hitFlash <= 0 || reduced)) return
+  const hull = world.hitKind === 'hull'
+  const pulse = reduced ? 0.62 : 0.78 + Math.min(1, p.hitFlash / 0.38) * 0.35
+  const edge = Math.min(0.95, (hull ? 1 : 0.78) * Math.max(vignette, reduced ? vignette * 0.7 : p.hitFlash) * pulse)
+  const inner = Math.min(viewW, viewH) * (reduced ? 0.4 : 0.22)
+  const outer = Math.max(viewW, viewH) * 0.78
+  const vg = ctx.createRadialGradient(viewW * 0.5, viewH * 0.5, inner, viewW * 0.5, viewH * 0.5, outer)
+  vg.addColorStop(0, 'rgba(160, 0, 24, 0)')
+  vg.addColorStop(0.55, `rgba(210, 16, 48, ${edge * 0.28})`)
+  vg.addColorStop(1, `rgba(${hull ? '170, 0, 22' : '110, 30, 90'}, ${edge})`)
+  ctx.fillStyle = vg
+  ctx.fillRect(0, 0, viewW, viewH)
+  if (!reduced && p.hitFlash > 0) {
+    ctx.fillStyle = hull ? `rgba(255, 36, 64, ${p.hitFlash * 0.5})` : `rgba(210, 180, 255, ${p.hitFlash * 0.32})`
+    ctx.fillRect(0, 0, viewW, viewH)
+  }
+  if (vignette > 0.08) {
+    ctx.save()
+    ctx.strokeStyle = hull ? `rgba(255, 48, 72, ${Math.min(0.9, vignette)})` : `rgba(200, 170, 255, ${Math.min(0.75, vignette)})`
+    ctx.lineWidth = hull ? 10 : 7
+    ctx.strokeRect(4, 4, viewW - 8, viewH - 8)
+    ctx.restore()
+  }
 }
 
 function drawShip(

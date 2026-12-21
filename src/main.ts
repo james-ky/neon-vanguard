@@ -1,5 +1,5 @@
 import './style.css'
-import { GameAudio } from './game/audio'
+import { GameAudio, isMusicTrackPref } from './game/audio'
 import { LEVELS, isLevelUnlocked } from './game/content'
 import { tryBuyUpgrade } from './game/hangar'
 import { Input } from './game/input'
@@ -16,7 +16,7 @@ import {
   setWorldView,
   stepWorld,
 } from './game/world'
-import type { AppPhase, LevelId, SaveData, World, ZoomMode } from './game/types'
+import type { AppPhase, LevelId, MusicTrackPref, SaveData, World, ZoomMode } from './game/types'
 import { renderUi } from './ui'
 
 const canvasNode = document.querySelector<HTMLCanvasElement>('#game')
@@ -42,6 +42,7 @@ const audio = new GameAudio()
 audio.setMuted(save.settings.mute)
 audio.setMusicMute(save.settings.musicMute)
 audio.setMusicVolume(save.settings.musicVolume)
+audio.setMusicPref(save.settings.musicTrack)
 const input = new Input(canvas, save.settings)
 const stars = Array.from({ length: 140 }, () => ({
   x: Math.random() * 2400,
@@ -69,8 +70,36 @@ function unlockAudio(): void {
   void audio.unlock()
 }
 
+function autoTrackInput() {
+  if (!world) return null
+  const level = LEVELS[world.levelId]
+  return {
+    bossAlive: world.bossAlive,
+    warning: world.warning,
+    warningTime: world.warningTime,
+    time: world.time,
+    tier: level.tier,
+    duration: level.duration,
+  }
+}
+
+function syncMusic(): void {
+  audio.syncAutoTrack(autoTrackInput())
+}
+
+function haptic(kind: 'shield' | 'hull'): void {
+  if (save.settings.reducedMotion) return
+  try {
+    if (kind === 'hull') navigator.vibrate?.([22, 28, 36])
+    else navigator.vibrate?.(14)
+  } catch {
+    // iOS Safari has no Vibration API.
+  }
+}
+
 function syncUi(): void {
-  renderUi(uiRoot, phase, save, world, banishMode, handlers)
+  syncMusic()
+  renderUi(uiRoot, phase, save, world, banishMode, handlers, audio.nowPlayingName())
   hudStamp = ''
 }
 
@@ -191,7 +220,8 @@ const handlers = {
   },
   onReroll: () => {
     if (!world) return
-    rerollDraft(world)
+    if (!rerollDraft(world)) return
+    audio.ui()
     syncUi()
   },
   onSkip: () => {
@@ -240,6 +270,14 @@ const handlers = {
     audio.setMusicVolume(save.settings.musicVolume)
     persist()
   },
+  onMusicTrack: (track: MusicTrackPref) => {
+    if (!isMusicTrackPref(track)) return
+    save.settings.musicTrack = track
+    audio.setMusicPref(track)
+    persist()
+    audio.ui()
+    syncUi()
+  },
   onSkill: () => {
     unlockAudio()
     input.queueSkill()
@@ -262,7 +300,16 @@ function drainEvents(w: World): void {
       syncUi()
     } else if (ev.type === 'boss') audio.klaxon()
     else if (ev.type === 'dash') audio.dash()
-    else if (ev.type === 'hit') audio.hit()
+    else if (ev.type === 'hit') {
+      audio.hit()
+      haptic('hull')
+    } else if (ev.type === 'hitShield') {
+      audio.hitShield()
+      haptic('shield')
+    } else if (ev.type === 'hitHull') {
+      audio.hitHull()
+      haptic('hull')
+    }
     else if (ev.type === 'explode') audio.explode()
     else if (ev.type === 'win') audio.win()
     else if (ev.type === 'lose') audio.lose()
@@ -289,6 +336,7 @@ function frame(now: number): void {
       }
     }
     drainEvents(world)
+    syncMusic()
     if (world.draft.length > 0 && phase !== 'draft') {
       phase = 'draft'
       world.paused = false

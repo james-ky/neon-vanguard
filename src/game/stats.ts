@@ -5,6 +5,7 @@ export interface StatInput {
   shipId: ShipId
   hangar: Record<string, number>
   passives: Partial<Record<PassiveId, number>>
+  passivePower?: Partial<Record<PassiveId, number>>
   weapons: WeaponInst[]
 }
 
@@ -16,6 +17,15 @@ export function passiveLevel(passives: Partial<Record<PassiveId, number>>, id: P
   return passives[id] ?? 0
 }
 
+export function passivePowerOf(
+  passives: Partial<Record<PassiveId, number>>,
+  power: Partial<Record<PassiveId, number>> | undefined,
+  id: PassiveId,
+): number {
+  if (power && power[id] != null) return power[id] ?? 0
+  return passiveLevel(passives, id)
+}
+
 export function computeDerived(input: StatInput): {
   maxHp: number
   speed: number
@@ -23,6 +33,7 @@ export function computeDerived(input: StatInput): {
   damageMul: number
   fireMul: number
   crit: number
+  critMul: number
   magnet: number
   xpMul: number
   skillCdMax: number
@@ -31,19 +42,20 @@ export function computeDerived(input: StatInput): {
 } {
   const ship = SHIPS[input.shipId]
   const p = input.passives
+  const pow = (id: PassiveId) => passivePowerOf(p, input.passivePower, id)
   const h = input.hangar
-  const maxHp = ship.hp + rank(h, 'hull') * 12 + passiveLevel(p, 'plating') * 14
-  const speed = ship.speed * (1 + rank(h, 'thrusters') * 0.06 + passiveLevel(p, 'afterburners') * 0.07)
-  const armor = Math.min(0.45, ship.armor + passiveLevel(p, 'plating') * 0.03)
-  const damageMul = 1 + rank(h, 'firepower') * 0.07 + passiveLevel(p, 'overcharge') * 0.1
-  const fireMul = 1 + rank(h, 'cycle') * 0.05 + passiveLevel(p, 'coolant') * 0.08
-  const crit = Math.min(0.65, ship.crit + passiveLevel(p, 'targeting') * 0.06)
-  const magnet = ship.magnet + rank(h, 'coils') * 10 + passiveLevel(p, 'magnet') * 16
-  const xpMul = 1 + passiveLevel(p, 'amplifier') * 0.1
-  const skillCdMax = Math.max(1.4, 4.2 * (1 - passiveLevel(p, 'capacitor') * 0.08))
-  const maxShield = rank(h, 'plating') * 8 + passiveLevel(p, 'barrier') * 12
-  const extraProjectiles = Math.floor(passiveLevel(p, 'rack') / 2)
-  return { maxHp, speed, armor, damageMul, fireMul, crit, magnet, xpMul, skillCdMax, maxShield, extraProjectiles }
+  const maxHp = ship.hp + rank(h, 'hull') * 12 + pow('plating') * 14
+  const speed = ship.speed * (1 + rank(h, 'thrusters') * 0.06 + pow('afterburners') * 0.07)
+  const armor = Math.min(0.45, ship.armor + pow('plating') * 0.03)
+  const damageMul = 1 + rank(h, 'firepower') * 0.07 + pow('overcharge') * 0.1
+  const fireMul = 1 + rank(h, 'cycle') * 0.05 + pow('coolant') * 0.08
+  const crit = Math.min(0.65, ship.crit + pow('targeting') * 0.06)
+  const magnet = ship.magnet + rank(h, 'coils') * 10 + pow('magnet') * 16
+  const xpMul = 1 + pow('amplifier') * 0.1
+  const skillCdMax = Math.max(1.4, 4.2 * (1 - pow('capacitor') * 0.08))
+  const maxShield = rank(h, 'plating') * 8 + pow('barrier') * 12
+  const extraProjectiles = Math.floor(pow('rack') / 2)
+  return { maxHp, speed, armor, damageMul, fireMul, crit, critMul: 1.75, magnet, xpMul, skillCdMax, maxShield, extraProjectiles }
 }
 
 export function refreshPlayerStats(
@@ -53,7 +65,13 @@ export function refreshPlayerStats(
   healFromPlating = false,
 ): void {
   const before = player.maxHp
-  const d = computeDerived({ shipId, hangar, passives: player.passives, weapons: player.weapons })
+  const d = computeDerived({
+    shipId,
+    hangar,
+    passives: player.passives,
+    passivePower: player.passivePower,
+    weapons: player.weapons,
+  })
   player.maxHp = d.maxHp
   if (healFromPlating && d.maxHp > before) player.hp += d.maxHp - before
   player.hp = Math.min(player.hp, player.maxHp)
@@ -62,6 +80,7 @@ export function refreshPlayerStats(
   player.damageMul = d.damageMul
   player.fireMul = d.fireMul
   player.crit = d.crit
+  player.critMul = d.critMul
   player.magnet = d.magnet
   player.xpMul = d.xpMul
   player.skillCdMax = d.skillCdMax

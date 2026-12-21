@@ -55,6 +55,10 @@ function rngOf(world: World): Rng {
   return new Rng((world.seed + Math.floor(world.time * 1000) + world.nextId * 17) >>> 0)
 }
 
+function draftRng(world: World): Rng {
+  return new Rng((world.seed + world.draftNonce * 7919 + Math.floor(world.time * 1000) + world.nextId * 31) >>> 0)
+}
+
 export function setWorldView(world: World, viewW: number, viewH: number, zoom: ZoomMode = world.zoom): void {
   world.viewW = Math.max(1, viewW)
   world.viewH = Math.max(1, viewH)
@@ -82,9 +86,10 @@ export function createWorld(cfg: RunConfig): World {
     shipId: cfg.shipId,
     hangar: cfg.hangar,
     passives: {},
+    passivePower: {},
     weapons: [],
   })
-  const starter: WeaponInst = { id: ship.starter, level: 1, evolved: false, cd: 0.2 }
+  const starter: WeaponInst = { id: ship.starter, level: 1, evolved: false, cd: 0.2, dmgMul: 1 }
   const levelId = cfg.levelId ?? defaultLevelForSector(cfg.sectorId)
   const level = LEVELS[levelId]
   const viewW = cfg.viewW ?? 390
@@ -117,6 +122,7 @@ export function createWorld(cfg: RunConfig): World {
       damageMul: derived.damageMul,
       fireMul: derived.fireMul,
       crit: derived.crit,
+      critMul: derived.critMul,
       magnet: derived.magnet,
       xpMul: derived.xpMul,
       skillCdMax: derived.skillCdMax,
@@ -132,6 +138,7 @@ export function createWorld(cfg: RunConfig): World {
       xpToNext: xpForLevel(1),
       weapons: [starter],
       passives: {},
+      passivePower: {},
       trail: [],
     },
     enemies: [],
@@ -154,6 +161,7 @@ export function createWorld(cfg: RunConfig): World {
     skips: 99,
     banished: [],
     draft: [],
+    draftNonce: 0,
     paused: false,
     over: false,
     victory: false,
@@ -162,6 +170,8 @@ export function createWorld(cfg: RunConfig): World {
     warning: '',
     warningTime: 0,
     shake: 0,
+    hitVignette: 0,
+    hitKind: 'none',
     hitstop: 0,
     combo: 0,
     comboTime: 0,
@@ -329,7 +339,7 @@ function nearestEnemy(world: World, x: number, y: number, maxR = 9999): Enemy | 
 function rollDamage(world: World, base: number): { dmg: number; crit: boolean } {
   const rng = rngOf(world)
   const crit = rng.chance(world.player.crit)
-  const dmg = base * world.player.damageMul * (crit ? 1.75 : 1)
+  const dmg = base * world.player.damageMul * (crit ? world.player.critMul : 1)
   return { dmg, crit }
 }
 
@@ -422,16 +432,21 @@ export function hurtPlayer(world: World, amount: number): void {
   const p = world.player
   if (p.iframe > 0 || p.dashTime > 0 || world.over) return
   let left = amount * (1 - p.armor)
+  let shieldHit = false
   if (p.shield > 0) {
     const soak = Math.min(p.shield, left)
+    if (soak > 0) shieldHit = true
     p.shield -= soak
     left -= soak
   }
-  p.hp -= left
+  const hullHit = left > 0
+  if (hullHit) p.hp -= left
   p.iframe = 0.7
-  p.hitFlash = 0.18
-  world.shake = Math.max(world.shake, 7)
-  world.events.push({ type: 'hit' })
+  p.hitFlash = hullHit ? 0.38 : 0.26
+  world.hitKind = hullHit ? 'hull' : 'shield'
+  world.hitVignette = hullHit ? 0.86 : 0.58
+  world.shake = Math.max(world.shake, hullHit ? 26 : 16)
+  world.events.push({ type: hullHit ? 'hitHull' : shieldHit ? 'hitShield' : 'hit' })
   if (p.hp <= 0) {
     p.hp = 0
     world.over = true
@@ -443,7 +458,14 @@ export function hurtPlayer(world: World, amount: number): void {
 
 function fireWeapons(world: World, dt: number): void {
   const p = world.player
-  const extra = computeDerived({ shipId: world.shipId, hangar: world.hangar, passives: p.passives, weapons: p.weapons }).extraProjectiles
+  const extra = computeDerived({
+    shipId: world.shipId,
+    hangar: world.hangar,
+    passives: p.passives,
+    passivePower: p.passivePower,
+    weapons: p.weapons,
+  }).extraProjectiles
+  syncOrbiters(world)
   for (const w of p.weapons) {
     w.cd -= dt * p.fireMul
     if (w.cd > 0) continue
@@ -459,7 +481,7 @@ function fireWeapon(world: World, w: WeaponInst, extra: number): void {
   const lv = w.level
   const evo = w.evolved
   const aim = p.aim
-  const dmgBase = (n: number) => rollDamage(world, n)
+  const dmgBase = (n: number) => rollDamage(world, n * (w.dmgMul ?? 1))
 
   if (w.id === 'pulse') {
     const shots = (world.shipId === 'valkyrie' ? 2 : 1) + Math.floor((lv - 1) / 2) + extra + (evo ? 2 : 0)
@@ -550,17 +572,7 @@ function fireWeapon(world: World, w: WeaponInst, extra: number): void {
     w.cd = evo ? 0.32 : 0.58 - lv * 0.03
     world.events.push({ type: 'fire' })
   } else if (w.id === 'blades') {
-    const count = 2 + Math.floor(lv / 2) + (evo ? 2 : 0)
-    world.orbiters = world.orbiters.filter((o) => o.kind !== 'blade')
-    for (let i = 0; i < count; i++) {
-      world.orbiters.push({
-        kind: 'blade',
-        angle: (i / count) * Math.PI * 2,
-        dist: evo ? 62 : 46 + lv * 2,
-        damage: (8 + lv * 2) * (evo ? 1.45 : 1),
-        tick: 0,
-      })
-    }
+    syncOrbiters(world)
     w.cd = 0.35
   } else if (w.id === 'rail') {
     const { dmg } = dmgBase(22 + lv * 5)
@@ -657,17 +669,7 @@ function fireWeapon(world: World, w: WeaponInst, extra: number): void {
   } else if (w.id === 'beam') {
     w.cd = 0.08
   } else if (w.id === 'drones') {
-    const count = 1 + Math.floor(lv / 2) + (evo ? 2 : 0)
-    world.orbiters = world.orbiters.filter((o) => o.kind !== 'drone')
-    for (let i = 0; i < count; i++) {
-      world.orbiters.push({
-        kind: 'drone',
-        angle: (i / count) * Math.PI * 2 + 0.4,
-        dist: 54,
-        damage: 6 + lv * 1.5,
-        tick: i * 0.1,
-      })
-    }
+    syncOrbiters(world)
     w.cd = 0.4
   } else if (w.id === 'mines') {
     const mine: Mine = {
@@ -675,7 +677,7 @@ function fireWeapon(world: World, w: WeaponInst, extra: number): void {
       x: p.x,
       y: p.y,
       r: evo ? 16 : 12,
-      damage: (16 + lv * 4) * world.player.damageMul,
+      damage: (16 + lv * 4) * world.player.damageMul * (w.dmgMul ?? 1),
       life: 8,
       arm: 0.35,
     }
@@ -690,7 +692,7 @@ function tickBeam(world: World, dt: number): void {
   const p = world.player
   const range = beam.evolved ? 260 : 170 + beam.level * 12
   const width = beam.evolved ? 16 : 10
-  const { dmg, crit } = rollDamage(world, (5 + beam.level * 1.4) * dt * 12)
+  const { dmg, crit } = rollDamage(world, (5 + beam.level * 1.4) * dt * 12 * (beam.dmgMul ?? 1))
   for (const e of world.enemies) {
     if (e.hp <= 0) continue
     const d = pointSegDist(e.x, e.y, p.x, p.y, p.x + Math.cos(p.aim) * range, p.y + Math.sin(p.aim) * range)
@@ -705,6 +707,59 @@ function tickBeam(world: World, dt: number): void {
         if (d < e.radius + 8) hurtEnemy(world, e, dmg * 0.55, crit)
       }
     }
+  }
+}
+
+function syncOrbiters(world: World): void {
+  const blades = world.player.weapons.find((w) => w.id === 'blades')
+  const drones = world.player.weapons.find((w) => w.id === 'drones')
+  syncOrbiterKind(
+    world,
+    'blade',
+    blades ? 2 + Math.floor(blades.level / 2) + (blades.evolved ? 2 : 0) : 0,
+    blades ? (blades.evolved ? 62 : 46 + blades.level * 2) : 0,
+    blades ? (8 + blades.level * 2) * (blades.evolved ? 1.45 : 1) * (blades.dmgMul ?? 1) : 0,
+    0,
+  )
+  syncOrbiterKind(
+    world,
+    'drone',
+    drones ? 1 + Math.floor(drones.level / 2) + (drones.evolved ? 2 : 0) : 0,
+    54,
+    drones ? (6 + drones.level * 1.5) * (drones.dmgMul ?? 1) : 0,
+    0.4,
+  )
+}
+
+function syncOrbiterKind(
+  world: World,
+  kind: 'blade' | 'drone',
+  count: number,
+  dist: number,
+  damage: number,
+  phase: number,
+): void {
+  const existing = world.orbiters.filter((o) => o.kind === kind)
+  if (count <= 0) {
+    if (existing.length > 0) world.orbiters = world.orbiters.filter((o) => o.kind !== kind)
+    return
+  }
+  for (const o of existing) {
+    o.dist = dist
+    o.damage = damage
+  }
+  if (existing.length === count) return
+  const spin = existing[0]?.angle ?? phase
+  world.orbiters = world.orbiters.filter((o) => o.kind !== kind)
+  for (let i = 0; i < count; i++) {
+    const prev = existing[i]
+    world.orbiters.push({
+      kind,
+      angle: spin + (i / count) * Math.PI * 2,
+      dist,
+      damage,
+      tick: prev?.tick ?? (kind === 'drone' ? i * 0.1 : 0),
+    })
   }
 }
 
@@ -1311,7 +1366,7 @@ function tickProjectiles(world: World, dt: number): void {
         if (e.hp <= 0 || pr.hit.includes(e.id)) continue
         if (circlesHit(pr.x, pr.y, pr.r, e.x, e.y, e.radius)) {
           const crit = rngOf(world).chance(world.player.crit)
-          hurtEnemy(world, e, pr.damage * (crit ? 1.75 : 1), crit, pr.vx * 0.01, pr.vy * 0.01)
+          hurtEnemy(world, e, pr.damage * (crit ? world.player.critMul : 1), crit, pr.vx * 0.01, pr.vy * 0.01)
           pr.hit.push(e.id)
           if (pr.explode > 0) {
             world.hazards.push({
@@ -1415,7 +1470,8 @@ export function gainXp(world: World, amount: number): void {
     world.player.xp -= world.player.xpToNext
     world.player.level += 1
     world.player.xpToNext = xpForLevel(world.player.level)
-    world.draft = rollDraft(world, rngOf(world), 3)
+    world.draftNonce += 1
+    world.draft = rollDraft(world, draftRng(world), 3)
     world.events.push({ type: 'level' })
     world.player.hp = Math.min(world.player.maxHp, world.player.hp + 6)
   }
@@ -1429,8 +1485,11 @@ export function chooseDraft(world: World, index: number): void {
 
 export function rerollDraft(world: World): boolean {
   if (world.rerolls <= 0 || world.draft.length === 0) return false
+  const previous = world.draft.map((opt) => `${opt.kind}:${opt.id}`)
   world.rerolls -= 1
-  world.draft = rollDraft(world, rngOf(world), 3)
+  world.draftNonce += 1
+  world.nextId += 1
+  world.draft = rollDraft(world, draftRng(world), 3, previous)
   return true
 }
 
@@ -1442,7 +1501,8 @@ export function doBanish(world: World, index: number): boolean {
   const opt = world.draft[index]
   if (!opt) return false
   if (!banishOption(world, opt)) return false
-  world.draft = rollDraft(world, rngOf(world), 3)
+  world.draftNonce += 1
+  world.draft = rollDraft(world, draftRng(world), 3)
   return true
 }
 
@@ -1516,7 +1576,9 @@ function tickFx(world: World, dt: number): void {
   for (const t of world.telegraphs) t.life -= dt
   resolveBossTelegraphs(world)
   world.telegraphs = world.telegraphs.filter((t) => t.life > 0)
-  world.shake = Math.max(0, world.shake - dt * 18)
+  world.shake = Math.max(0, world.shake - dt * 26)
+  world.hitVignette = Math.max(0, world.hitVignette - dt * 1.15)
+  if (world.hitVignette <= 0) world.hitKind = 'none'
   world.warningTime = Math.max(0, world.warningTime - dt)
   world.comboTime -= dt
   if (world.comboTime <= 0) world.combo = 0
