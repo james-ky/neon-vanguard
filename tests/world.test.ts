@@ -5,6 +5,7 @@ import {
   createWorld,
   forceEnd,
   gainXp,
+  hurtPlayer,
   spawnBoss,
   spawnEnemy,
   stepWorld,
@@ -67,6 +68,26 @@ describe('core simulation', () => {
     gainXp(world, world.player.xpToNext)
     expect(world.player.level).toBe(2)
     expect(world.draft).toHaveLength(3)
+    expect(world.draft.every((card) => card.rarity && card.bonus)).toBe(true)
+  })
+
+  it('applies punchy hit feedback for shield and hull damage', () => {
+    const world = run()
+    world.player.iframe = 0
+    world.player.shield = 20
+    world.player.maxShield = 20
+    hurtPlayer(world, 8)
+    expect(world.hitKind).toBe('shield')
+    expect(world.shake).toBeGreaterThan(10)
+    expect(world.hitVignette).toBeGreaterThan(0.4)
+    expect(world.events.some((e) => e.type === 'hitShield')).toBe(true)
+    world.player.iframe = 0
+    world.player.shield = 0
+    world.events = []
+    hurtPlayer(world, 12)
+    expect(world.hitKind).toBe('hull')
+    expect(world.shake).toBeGreaterThan(20)
+    expect(world.events.some((e) => e.type === 'hitHull')).toBe(true)
   })
 
   it('spawns multi-phase bosses and advances phases by hull', () => {

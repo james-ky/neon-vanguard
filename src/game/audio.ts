@@ -1,17 +1,68 @@
-const MUSIC_FILE = 'audio/neon-sunset-80s-synthwave.mp3'
+import type { MusicTrackId, MusicTrackPref } from './types'
 
-export function musicUrl(base = import.meta.env.BASE_URL): string {
+export interface MusicTrackDef {
+  id: MusicTrackId
+  name: string
+  file: string
+}
+
+export const MUSIC_TRACKS: MusicTrackDef[] = [
+  { id: 'neon-sunset', name: 'Neon Sunset', file: 'audio/neon-sunset-80s-synthwave.mp3' },
+  { id: 'void-runner', name: 'Void Runner Hyperdrive', file: 'audio/void-runner-hyperdrive.mp3' },
+  { id: 'starlight-monolith', name: 'Starlight Monolith', file: 'audio/starlight-monolith-boss.mp3' },
+]
+
+export const MUSIC_TRACK_IDS = MUSIC_TRACKS.map((t) => t.id)
+
+export function isMusicTrackId(value: unknown): value is MusicTrackId {
+  return value === 'neon-sunset' || value === 'void-runner' || value === 'starlight-monolith'
+}
+
+export function isMusicTrackPref(value: unknown): value is MusicTrackPref {
+  return value === 'auto' || isMusicTrackId(value)
+}
+
+export function musicTrackById(id: MusicTrackId): MusicTrackDef {
+  return MUSIC_TRACKS.find((t) => t.id === id) ?? MUSIC_TRACKS[0]!
+}
+
+export function musicUrl(base = import.meta.env.BASE_URL, track: MusicTrackId = 'neon-sunset'): string {
   const prefix = base.endsWith('/') ? base : `${base}/`
-  return `${prefix}${MUSIC_FILE}`
+  return `${prefix}${musicTrackById(track).file}`
+}
+
+export interface AutoTrackInput {
+  bossAlive: boolean
+  warning: string
+  warningTime: number
+  time: number
+  tier: number
+  duration: number
+}
+
+export function autoMusicTrack(input: AutoTrackInput): MusicTrackId {
+  const bossWarning = input.warningTime > 0 && /monolith|weaver|overdrive|inbound|approaching/i.test(input.warning)
+  if (input.bossAlive || bossWarning) return 'starlight-monolith'
+  const lateTier = input.tier >= 3 && (input.duration <= 0 || input.time >= input.duration * 0.55)
+  if (lateTier || input.tier >= 4) return 'starlight-monolith'
+  return Math.floor(input.time / 80) % 2 === 0 ? 'neon-sunset' : 'void-runner'
+}
+
+export function resolveMusicTrack(pref: MusicTrackPref, auto: AutoTrackInput | null): MusicTrackId {
+  if (pref !== 'auto') return pref
+  if (!auto) return 'neon-sunset'
+  return autoMusicTrack(auto)
 }
 
 export class GameAudio {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
-  private music: HTMLAudioElement | null = null
+  private tracks = new Map<MusicTrackId, HTMLAudioElement>()
+  private current: MusicTrackId = 'neon-sunset'
   muted = false
   musicMute = false
   musicVolume = 0.55
+  musicPref: MusicTrackPref = 'auto'
   unlocked = false
   musicWanted = false
 
@@ -29,6 +80,36 @@ export class GameAudio {
   setMusicVolume(volume: number): void {
     this.musicVolume = Math.max(0, Math.min(1, volume))
     this.applyMusicGain()
+  }
+
+  setMusicPref(pref: MusicTrackPref): void {
+    this.musicPref = pref
+    if (pref !== 'auto') this.setTrack(pref)
+  }
+
+  nowPlaying(): MusicTrackId {
+    return this.current
+  }
+
+  nowPlayingName(): string {
+    return musicTrackById(this.current).name
+  }
+
+  setTrack(id: MusicTrackId): void {
+    if (this.current === id && this.tracks.get(id)) {
+      if (this.musicWanted && this.unlocked) void this.playMusic()
+      return
+    }
+    const prev = this.tracks.get(this.current)
+    prev?.pause()
+    this.current = id
+    this.ensureMusic()
+    if (this.musicWanted && this.unlocked) void this.playMusic()
+  }
+
+  syncAutoTrack(auto: AutoTrackInput | null): void {
+    const next = resolveMusicTrack(this.musicPref, auto)
+    if (next !== this.current) this.setTrack(next)
   }
 
   async unlock(): Promise<void> {
@@ -51,7 +132,7 @@ export class GameAudio {
   }
 
   pauseMusic(): void {
-    this.music?.pause()
+    for (const el of this.tracks.values()) el.pause()
   }
 
   resumeMusic(): void {
@@ -59,31 +140,43 @@ export class GameAudio {
   }
 
   private ensureMusic(): void {
-    if (this.music) return
-    const el = new Audio(musicUrl())
-    el.loop = true
-    el.preload = 'auto'
-    el.setAttribute('playsinline', 'true')
-    el.setAttribute('webkit-playsinline', 'true')
-    this.music = el
+    for (const track of MUSIC_TRACKS) {
+      if (this.tracks.has(track.id)) continue
+      const el = new Audio(musicUrl(import.meta.env.BASE_URL, track.id))
+      el.loop = true
+      el.preload = 'auto'
+      el.setAttribute('playsinline', 'true')
+      el.setAttribute('webkit-playsinline', 'true')
+      this.tracks.set(track.id, el)
+    }
     this.applyMusicGain()
   }
 
+  private activeEl(): HTMLAudioElement | null {
+    return this.tracks.get(this.current) ?? null
+  }
+
   private applyMusicGain(): void {
-    if (!this.music) return
-    this.music.muted = this.musicMute
-    this.music.volume = this.musicMute ? 0 : this.musicVolume
+    for (const [id, el] of this.tracks) {
+      const active = id === this.current
+      el.muted = this.musicMute || !active
+      el.volume = this.musicMute || !active ? 0 : this.musicVolume
+    }
   }
 
   private async playMusic(): Promise<void> {
     this.ensureMusic()
-    if (!this.music || this.musicMute) {
-      this.music?.pause()
+    const music = this.activeEl()
+    if (!music || this.musicMute) {
+      this.pauseMusic()
       return
+    }
+    for (const [id, el] of this.tracks) {
+      if (id !== this.current) el.pause()
     }
     this.applyMusicGain()
     try {
-      await this.music.play()
+      await music.play()
     } catch {
       // iOS may reject until the next gesture; unlock() retries.
     }
@@ -162,7 +255,19 @@ export class GameAudio {
   }
 
   hit(): void {
-    this.tone(110, 0.12, 'square', 0.2, -40)
+    this.hitHull()
+  }
+
+  hitShield(): void {
+    this.tone(620, 0.07, 'sine', 0.26, 240)
+    this.tone(980, 0.05, 'triangle', 0.16, 80)
+    this.noise(0.05, 0.1, 1400)
+  }
+
+  hitHull(): void {
+    this.tone(68, 0.2, 'sawtooth', 0.32, -28)
+    this.tone(132, 0.12, 'square', 0.2, -50)
+    this.noise(0.16, 0.3, 160)
   }
 
   explode(): void {

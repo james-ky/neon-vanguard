@@ -307,13 +307,129 @@ button:disabled { opacity: 0.4; }
 
 .draft-card {
   min-height: 108px;
-  border-width: 1px;
+  border-width: 2px;
 }
 
 .draft-card .kind {
   font-size: 12px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+.draft-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.rarity-badge {
+  font-family: Orbitron, sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.draft-card .bonus {
+  color: var(--text);
+  font-weight: 700;
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+
+.draft-card.rarity-rare { background: linear-gradient(180deg, rgba(20, 36, 64, 0.94), rgba(10, 12, 24, 0.82)); }
+.draft-card.rarity-epic { background: linear-gradient(180deg, rgba(42, 18, 64, 0.94), rgba(10, 12, 24, 0.82)); }
+.draft-card.rarity-legendary { background: linear-gradient(180deg, rgba(64, 40, 12, 0.94), rgba(10, 12, 24, 0.82)); }
+
+.track-switcher {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.now-playing {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.now-playing strong { color: var(--cyan); }
+
+.track-row button {
+  flex: 1 1 120px;
+  font-size: 13px;
+}
+
+.pause-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: hidden;
+  width: min(720px, 100%);
+}
+
+.pause-scroll {
+  overflow: auto;
+  touch-action: pan-y;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.pause-actions {
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+  background: linear-gradient(180deg, rgba(8, 10, 22, 0), rgba(8, 10, 22, 0.94) 28%);
+}
+
+.stat-panel h3 {
+  margin: 0 0 8px;
+  font-family: Orbitron, sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.stat-cell {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+
+.stat-cell span { color: var(--muted); }
+.stat-cell strong { color: var(--text); font-weight: 700; }
+
+.weapon-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.weapon-chip {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 255, 240, 0.28);
+  color: var(--cyan);
 }
 
 .modal-actions {

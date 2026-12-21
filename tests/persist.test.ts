@@ -19,6 +19,7 @@ describe('hangar persistence', () => {
     save.settings.zoom = 'wide'
     save.settings.musicMute = true
     save.settings.musicVolume = 0.3
+    save.settings.musicTrack = 'void-runner'
     save.selectedLevel = 't1-drift'
     writeSave(save)
     const loaded = loadSave()
@@ -28,6 +29,7 @@ describe('hangar persistence', () => {
     expect(loaded.settings.zoom).toBe('wide')
     expect(loaded.settings.musicMute).toBe(true)
     expect(loaded.settings.musicVolume).toBeCloseTo(0.3)
+    expect(loaded.settings.musicTrack).toBe('void-runner')
     expect(loaded.selectedLevel).toBe('t1-drift')
   })
 

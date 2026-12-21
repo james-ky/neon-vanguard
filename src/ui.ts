@@ -1,3 +1,4 @@
+import { MUSIC_TRACKS, musicTrackById } from './game/audio'
 import {
   HANGAR_NODES,
   LEVELS,
@@ -7,10 +8,12 @@ import {
   SHIPS,
   SHIP_IDS,
   TIER_NAMES,
+  WEAPONS,
   hangarCost,
   isLevelUnlocked,
 } from './game/content'
-import type { AppPhase, LevelId, SaveData, World } from './game/types'
+import { RARITY_COLOR, RARITY_LABEL } from './game/rarity'
+import type { AppPhase, LevelId, MusicTrackPref, SaveData, World } from './game/types'
 import { livingBoss } from './game/world'
 
 export interface UiHandlers {
@@ -28,6 +31,7 @@ export interface UiHandlers {
   onQuit: () => void
   onToggle: (key: 'twinStick' | 'mute' | 'musicMute' | 'reducedMotion' | 'zoom') => void
   onMusicVolume: (volume: number) => void
+  onMusicTrack: (track: MusicTrackPref) => void
   onSkill: () => void
   onResultsContinue: () => void
   onOpenMap: () => void
@@ -64,7 +68,22 @@ function fmtTime(t: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-function settingsRow(save: SaveData): string {
+function trackSwitcher(save: SaveData, nowPlaying: string): string {
+  const pref = save.settings.musicTrack
+  const buttons = [
+    `<button data-track="auto" class="${pref === 'auto' ? 'on' : ''}" data-testid="track-auto">Auto</button>`,
+    ...MUSIC_TRACKS.map(
+      (track) =>
+        `<button data-track="${track.id}" class="${pref === track.id ? 'on' : ''}" data-testid="track-${track.id}">${track.name}</button>`,
+    ),
+  ].join('')
+  return `<div class="track-switcher" data-testid="track-switcher">
+    <div class="now-playing" data-testid="now-playing">Now Playing: <strong>${nowPlaying}</strong>${pref === 'auto' ? ' · Auto' : ''}</div>
+    <div class="row track-row">${buttons}</div>
+  </div>`
+}
+
+function settingsRow(save: SaveData, nowPlaying: string): string {
   return `<div class="row settings-row">
     <button data-toggle="twinStick" class="${save.settings.twinStick ? 'on' : ''}" data-testid="toggle-twin">${save.settings.twinStick ? 'Twin-Stick' : 'Auto-Fire'}</button>
     <button data-toggle="zoom" data-testid="toggle-zoom">Zoom: ${save.settings.zoom}</button>
@@ -74,7 +93,8 @@ function settingsRow(save: SaveData): string {
     <label class="vol">Music
       <input type="range" min="0" max="1" step="0.05" value="${save.settings.musicVolume}" data-music-vol data-testid="music-volume" />
     </label>
-  </div>`
+  </div>
+  ${trackSwitcher(save, nowPlaying)}`
 }
 
 export function renderUi(
@@ -84,10 +104,11 @@ export function renderUi(
   world: World | null,
   banishMode: boolean,
   handlers: UiHandlers,
+  nowPlaying = musicTrackById('neon-sunset').name,
 ): void {
   const memory = captureScroll(root)
   if (phase === 'hangar') {
-    root.innerHTML = hangarHtml(save)
+    root.innerHTML = hangarHtml(save, nowPlaying)
   } else if (phase === 'map') {
     root.innerHTML = mapHtml(save)
   } else if (phase === 'skills') {
@@ -97,7 +118,7 @@ export function renderUi(
   } else if (phase === 'draft' && world) {
     root.innerHTML = hudHtml(world, save) + draftHtml(world, banishMode)
   } else if (phase === 'paused' && world) {
-    root.innerHTML = hudHtml(world, save) + pauseHtml(save)
+    root.innerHTML = hudHtml(world, save) + pauseHtml(save, world, nowPlaying)
   } else if (phase === 'results' && world) {
     root.innerHTML = resultsHtml(world, save)
   } else {
@@ -108,7 +129,7 @@ export function renderUi(
   requestAnimationFrame(() => restoreScroll(root, memory))
 }
 
-function hangarHtml(save: SaveData): string {
+function hangarHtml(save: SaveData, nowPlaying: string): string {
   const ships = SHIP_IDS.map((id) => {
     const ship = SHIPS[id]
     const unlocked = save.unlockedShips.includes(id)
@@ -137,7 +158,7 @@ function hangarHtml(save: SaveData): string {
       <h1 class="brand">NEON VANGUARD</h1>
       <p class="sub">Banked shards: <strong data-testid="bank-shards">${save.shards}</strong> · Runs ${save.stats.runs} · Wins ${save.stats.wins}</p>
     </div>
-    ${settingsRow(save)}
+    ${settingsRow(save, nowPlaying)}
     <div class="row menu-row">
       <button data-open-map data-testid="open-map">Sector Map</button>
       <button data-open-skills data-testid="open-skills">Skill Tree</button>
@@ -267,31 +288,79 @@ function hudHtml(world: World, save: SaveData): string {
 }
 
 function draftHtml(world: World, banishMode: boolean): string {
-  const cards = world.draft.map((opt, i) => `<button class="card draft-card" data-draft="${i}" data-testid="draft-${i}" style="border-color:${opt.color}">
-    <div class="kind" style="color:${opt.color}">${opt.kind}${opt.level > 1 ? ` · r${opt.level}` : ''}</div>
+  const cards = world.draft.map((opt, i) => {
+    const rarity = opt.rarity ?? 'common'
+    const rarityColor = RARITY_COLOR[rarity]
+    return `<button class="card draft-card rarity-${rarity}" data-draft="${i}" data-testid="draft-${i}" style="border-color:${rarityColor}; box-shadow: 0 0 16px ${rarityColor}55">
+    <div class="draft-head">
+      <div class="kind" style="color:${opt.color}">${opt.kind}${opt.level > 1 ? ` · r${opt.level}` : ''}</div>
+      <span class="rarity-badge" data-testid="rarity-${i}" style="color:${rarityColor}; border-color:${rarityColor}">${RARITY_LABEL[rarity]}</span>
+    </div>
     <h3>${opt.name}</h3>
+    ${opt.bonus ? `<p class="bonus" data-testid="bonus-${i}">${opt.bonus}</p>` : ''}
     <p>${opt.desc}</p>
-  </button>`).join('')
+  </button>`
+  }).join('')
   return `<div class="overlay" data-testid="draft-modal">
     <div class="panel modal">
       <h2>LEVEL ${world.player.level} DRAFT</h2>
       <p class="sub">${banishMode ? 'Tap a card to banish it from this run.' : 'Choose one upgrade.'}</p>
       <div class="draft-cards">${cards}</div>
       <div class="modal-actions">
-        <button data-reroll data-testid="reroll-btn" ${world.rerolls <= 0 ? 'disabled' : ''}>Reroll (${world.rerolls})</button>
-        <button data-skip data-testid="skip-btn">Skip</button>
-        <button data-banish data-testid="banish-btn" class="${banishMode ? 'on' : ''}" ${world.banishes <= 0 ? 'disabled' : ''}>Banish (${world.banishes})</button>
+        <button type="button" data-reroll data-testid="reroll-btn" ${world.rerolls <= 0 ? 'disabled' : ''}>Reroll (${world.rerolls})</button>
+        <button type="button" data-skip data-testid="skip-btn">Skip</button>
+        <button type="button" data-banish data-testid="banish-btn" class="${banishMode ? 'on' : ''}" ${world.banishes <= 0 ? 'disabled' : ''}>Banish (${world.banishes})</button>
       </div>
     </div>
   </div>`
 }
 
-function pauseHtml(save: SaveData): string {
+function pauseStatsHtml(world: World): string {
+  const p = world.player
+  const level = LEVELS[world.levelId]
+  const wave = 1 + Math.floor(world.time / 20)
+  const weapons = p.weapons
+    .map((w) => {
+      const def = WEAPONS[w.id]
+      const label = w.evolved ? def.evolveName : def.name
+      return `<span class="weapon-chip">${label} · ${w.evolved ? 'EVO' : `Lv ${w.level}`}</span>`
+    })
+    .join('')
+  const rows: [string, string][] = [
+    ['Hull', `${Math.round(p.hp)} / ${Math.round(p.maxHp)}`],
+    ['Shield', `${Math.round(p.shield)} / ${Math.round(p.maxShield)}`],
+    ['Damage', `${Math.round(p.damageMul * 100)}%`],
+    ['Fire Rate', `${Math.round(p.fireMul * 100)}%`],
+    ['Move Speed', `${Math.round(p.speed)}`],
+    ['Crit Chance', `${Math.round(p.crit * 100)}%`],
+    ['Crit Damage', `${Math.round(p.critMul * 100)}%`],
+    ['Pickup Range', `${Math.round(p.magnet)}`],
+    ['Sector', level.name],
+    ['Tier', String(level.tier)],
+    ['Wave', String(wave)],
+    ['Kills', String(world.kills)],
+    ['Time', fmtTime(world.time)],
+    ['Level', String(p.level)],
+  ]
+  const cells = rows
+    .map(([label, value]) => `<div class="stat-cell"><span>${label}</span><strong>${value}</strong></div>`)
+    .join('')
+  return `<div class="stat-panel" data-testid="stat-panel">
+    <h3>Live Stats</h3>
+    <div class="stat-grid">${cells}</div>
+    <div class="weapon-list" data-testid="stat-weapons">${weapons}</div>
+  </div>`
+}
+
+function pauseHtml(save: SaveData, world: World, nowPlaying: string): string {
   return `<div class="overlay" data-testid="pause-menu">
-    <div class="panel modal">
+    <div class="panel modal pause-modal">
       <h2>PAUSED</h2>
-      ${settingsRow(save)}
-      <div class="modal-actions">
+      <div class="pause-scroll">
+        ${pauseStatsHtml(world)}
+        ${settingsRow(save, nowPlaying)}
+      </div>
+      <div class="modal-actions pause-actions">
         <button class="primary" data-resume data-testid="resume-btn">Resume</button>
         <button data-quit data-testid="quit-btn">Hangar</button>
       </div>
@@ -334,7 +403,11 @@ function bind(root: HTMLElement, h: UiHandlers): void {
   root.querySelectorAll<HTMLElement>('[data-draft]').forEach((el) => {
     el.addEventListener('click', () => h.onDraft(Number(el.dataset.draft)))
   })
-  root.querySelector('[data-reroll]')?.addEventListener('click', h.onReroll)
+  root.querySelector('[data-reroll]')?.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    h.onReroll()
+  })
   root.querySelector('[data-skip]')?.addEventListener('click', h.onSkip)
   root.querySelector('[data-banish]')?.addEventListener('click', h.onBanishMode)
   root.querySelector('[data-pause]')?.addEventListener('click', h.onPause)
@@ -347,6 +420,9 @@ function bind(root: HTMLElement, h: UiHandlers): void {
   const vol = root.querySelector<HTMLInputElement>('[data-music-vol]')
   vol?.addEventListener('input', () => h.onMusicVolume(Number(vol.value)))
   vol?.addEventListener('pointerdown', (e) => e.stopPropagation())
+  root.querySelectorAll<HTMLElement>('[data-track]').forEach((el) => {
+    el.addEventListener('click', () => h.onMusicTrack(el.dataset.track as MusicTrackPref))
+  })
   const skill = root.querySelector('[data-skill]')
   skill?.addEventListener('pointerdown', (e) => {
     e.preventDefault()
