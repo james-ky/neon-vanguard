@@ -18,6 +18,7 @@ import {
 } from './game/world'
 import type { AppPhase, LevelId, MusicTrackPref, SaveData, World, ZoomMode } from './game/types'
 import { renderUi } from './ui'
+import { registerServiceWorker } from './pwa'
 
 const canvasNode = document.querySelector<HTMLCanvasElement>('#game')
 const uiNode = document.querySelector<HTMLDivElement>('#ui')
@@ -389,7 +390,7 @@ document.addEventListener('visibilitychange', () => {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
+    registerServiceWorker()
   })
 }
 
