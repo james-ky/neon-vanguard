@@ -13,6 +13,7 @@ import { ang, cameraScale, circlesHit, clamp, dist, norm, pointSegDist, rayRectE
 import { Rng } from './rng'
 import { computeDerived, rank, refreshPlayerStats } from './stats'
 import { applyDraft, banishOption, rollDraft, skipDraft } from './upgrades'
+import { ENEMY_PROJECTILE_COLORS, HAZARD } from './visuals'
 import type {
   BossId,
   Enemy,
@@ -876,7 +877,7 @@ function trySkill(world: World): void {
       damage: 28 * p.damageMul,
       life: 0.35,
       friendly: true,
-      color: '#ffb020',
+      color: '#7dd3fc',
     })
     for (const e of world.enemies) {
       if (dist(p.x, p.y, e.x, e.y) < 160) e.stun = Math.max(e.stun, 1.15)
@@ -976,7 +977,7 @@ function tickEnemy(world: World, e: Enemy, dt: number): void {
             friendly: false,
             homing: 0,
             explode: 0,
-            color: '#ff9ae6',
+            color: ENEMY_PROJECTILE_COLORS.needle,
             kind: 'needle',
             angle: a,
           })
@@ -1093,7 +1094,7 @@ function tickEnemy(world: World, e: Enemy, dt: number): void {
         tel.y = e.y
         tel.x2 = end.x
         tel.y2 = end.y
-        tel.color = e.timer < tel.maxLife * 0.35 ? '#ff3355' : '#ffb020'
+        tel.color = e.timer < tel.maxLife * 0.35 ? HAZARD.crimson : HAZARD.orangeRed
       }
       if (e.timer <= 0) {
         addProj(world, {
@@ -1108,7 +1109,7 @@ function tickEnemy(world: World, e: Enemy, dt: number): void {
           friendly: false,
           homing: 0,
           explode: 0,
-          color: '#ff3355',
+          color: ENEMY_PROJECTILE_COLORS.snipe,
           kind: 'snipe',
           angle: e.angle,
         })
@@ -1155,7 +1156,7 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
           friendly: false,
           homing: 0,
           explode: 0,
-          color: '#ff6b4a',
+          color: ENEMY_PROJECTILE_COLORS.pod,
           kind: 'pod',
           angle: a,
         })
@@ -1230,7 +1231,7 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
           friendly: false,
           homing: e.phase >= 3 ? 1.4 : 0,
           explode: 0,
-          color: '#c8b6ff',
+          color: ENEMY_PROJECTILE_COLORS.spiral,
           kind: 'spiral',
           angle: a,
         })
@@ -1251,7 +1252,7 @@ function tickBoss(world: World, e: Enemy, dt: number): void {
           life,
           maxLife: life,
           width: 3,
-          color: '#c8b6ff',
+          color: HAZARD.magenta,
           owner: e.id,
         })
         e.aux = 2.4 / aggro
@@ -1284,7 +1285,7 @@ function spawnBeamShot(world: World, t: { x: number; y: number; x2: number; y2: 
     life: 0.22,
     maxLife: 0.22,
     damage,
-    color: '#ff3355',
+    color: HAZARD.crimson,
     owner: t.owner,
     hit: false,
   })

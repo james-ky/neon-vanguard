@@ -1,7 +1,13 @@
 import { SECTORS, SHIPS, WEAPONS } from './content'
 import { cameraScale } from './math'
 import { livingBoss } from './world'
-import type { Settings, World } from './types'
+import type { Pickup, Projectile, Settings, World } from './types'
+import {
+  HAZARD,
+  XP_CRYSTAL,
+  enemyProjectileShape,
+  xpCrystalStyle,
+} from './visuals'
 
 export interface Camera {
   x: number
@@ -57,6 +63,7 @@ function drawBeamLine(
   alpha: number,
   firing: boolean,
   reduced: boolean,
+  friendly: boolean,
 ): void {
   const x1s = sx(cam, x, viewW)
   const y1s = sy(cam, y, viewH)
@@ -68,7 +75,7 @@ function drawBeamLine(
   ctx.globalAlpha = alpha * (firing ? 0.28 : 0.18)
   ctx.strokeStyle = color
   ctx.shadowColor = color
-  ctx.shadowBlur = reduced ? 0 : firing ? 22 : 12
+  ctx.shadowBlur = reduced ? 0 : firing ? (friendly ? 14 : 22) : 12
   ctx.lineWidth = w * (firing ? 2.4 : 1.8)
   ctx.beginPath()
   ctx.moveTo(x1s, y1s)
@@ -79,12 +86,197 @@ function drawBeamLine(
   ctx.stroke()
   ctx.shadowBlur = 0
   ctx.globalAlpha = alpha
-  ctx.strokeStyle = firing ? '#fff4f6' : '#ffe9a8'
+  ctx.strokeStyle = firing ? (friendly ? '#e8fbff' : HAZARD.core) : friendly ? '#d7f6ff' : HAZARD.core
   ctx.lineWidth = Math.max(1.4, w * 0.28)
   ctx.beginPath()
   ctx.moveTo(x1s, y1s)
   ctx.lineTo(x2s, y2s)
   ctx.stroke()
+  ctx.restore()
+}
+
+function drawXpCrystal(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  pickup: Pickup,
+  viewW: number,
+  viewH: number,
+  reduced: boolean,
+): void {
+  const style = xpCrystalStyle(pickup.value)
+  const s = cam.scale
+  const h = style.height * s
+  const w = style.width * s
+  ctx.save()
+  ctx.translate(sx(cam, pickup.x, viewW), sy(cam, pickup.y, viewH))
+  ctx.shadowColor = style.color
+  ctx.shadowBlur = reduced ? 0 : style.glow
+  ctx.globalAlpha = pickup.magnet ? 0.92 : 0.82
+  ctx.beginPath()
+  ctx.moveTo(0, -h)
+  ctx.lineTo(w, -h * 0.18)
+  ctx.lineTo(w * 0.62, h)
+  ctx.lineTo(-w * 0.62, h)
+  ctx.lineTo(-w, -h * 0.18)
+  ctx.closePath()
+  ctx.fillStyle = style.color
+  ctx.fill()
+  ctx.shadowBlur = 0
+  ctx.lineWidth = Math.max(1, 1.15 * s)
+  ctx.strokeStyle = XP_CRYSTAL.edge
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.moveTo(0, -h)
+  ctx.lineTo(0, h)
+  ctx.strokeStyle = XP_CRYSTAL.facet
+  ctx.lineWidth = Math.max(0.8, 0.9 * s)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.fillStyle = XP_CRYSTAL.glint
+  ctx.globalAlpha = 0.9
+  ctx.moveTo(-w * 0.28, -h * 0.42)
+  ctx.lineTo(-w * 0.02, -h * 0.62)
+  ctx.lineTo(w * 0.08, -h * 0.28)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawPlayerProjectile(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  pr: Projectile,
+  viewW: number,
+  viewH: number,
+  reduced: boolean,
+): void {
+  const s = cam.scale
+  ctx.save()
+  ctx.translate(sx(cam, pr.x, viewW), sy(cam, pr.y, viewH))
+  ctx.rotate(pr.angle)
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = pr.color
+  ctx.shadowColor = pr.color
+  ctx.shadowBlur = reduced ? 0 : 7
+  ctx.globalAlpha = 0.34
+  const trail = pr.kind === 'rail' ? 26 : pr.kind === 'missile' ? 18 : pr.kind === 'flak' ? 16 : 13
+  ctx.lineWidth = Math.max(1.3, (pr.kind === 'rail' ? 2.4 : 1.7) * s)
+  ctx.beginPath()
+  ctx.moveTo(-trail * s, 0)
+  ctx.lineTo(-2.2 * s, 0)
+  ctx.stroke()
+
+  ctx.globalAlpha = 0.9
+  ctx.fillStyle = pr.color
+  ctx.shadowBlur = reduced ? 0 : 8
+  ctx.beginPath()
+  if (pr.kind === 'rail') {
+    ctx.moveTo(14 * s, 0)
+    ctx.lineTo(6 * s, 2.1 * s)
+    ctx.lineTo(-12 * s, 1.7 * s)
+    ctx.lineTo(-14 * s, 0)
+    ctx.lineTo(-12 * s, -1.7 * s)
+    ctx.lineTo(6 * s, -2.1 * s)
+  } else if (pr.kind === 'missile') {
+    ctx.moveTo(9.5 * s, 0)
+    ctx.lineTo(-2 * s, 3.4 * s)
+    ctx.lineTo(-7.5 * s, 2.2 * s)
+    ctx.lineTo(-4.5 * s, 0)
+    ctx.lineTo(-7.5 * s, -2.2 * s)
+    ctx.lineTo(-2 * s, -3.4 * s)
+  } else if (pr.kind === 'flak') {
+    ctx.moveTo(8 * s, 0)
+    ctx.lineTo(3 * s, 2.6 * s)
+    ctx.lineTo(-7 * s, 2.2 * s)
+    ctx.lineTo(-8.5 * s, 0)
+    ctx.lineTo(-7 * s, -2.2 * s)
+    ctx.lineTo(3 * s, -2.6 * s)
+  } else if (pr.kind === 'pellet') {
+    ctx.moveTo(7.2 * s, 0)
+    ctx.lineTo(-5.4 * s, 1.7 * s)
+    ctx.lineTo(-6.4 * s, 0)
+    ctx.lineTo(-5.4 * s, -1.7 * s)
+  } else {
+    ctx.moveTo(10.5 * s, 0)
+    ctx.lineTo(3.2 * s, 2.15 * s)
+    ctx.lineTo(-8.4 * s, 1.45 * s)
+    ctx.lineTo(-10.2 * s, 0)
+    ctx.lineTo(-8.4 * s, -1.45 * s)
+    ctx.lineTo(3.2 * s, -2.15 * s)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.shadowBlur = 0
+  ctx.globalAlpha = 0.78
+  ctx.fillStyle = '#e8fbff'
+  ctx.beginPath()
+  ctx.moveTo((pr.kind === 'rail' ? 10 : 6.4) * s, 0)
+  ctx.lineTo(-2 * s, 0.55 * s)
+  ctx.lineTo(-2 * s, -0.55 * s)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawEnemyProjectile(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  pr: Projectile,
+  viewW: number,
+  viewH: number,
+  time: number,
+  reduced: boolean,
+): void {
+  const s = cam.scale
+  const pulse = reduced ? 1 : 1 + Math.sin(time * 9 + pr.id * 0.7) * 0.1
+  const r = Math.max(pr.r, 6.4) * pulse * s
+  const shape = enemyProjectileShape(pr.kind)
+  ctx.save()
+  ctx.translate(sx(cam, pr.x, viewW), sy(cam, pr.y, viewH))
+
+  ctx.beginPath()
+  ctx.fillStyle = HAZARD.halo
+  ctx.arc(0, 0, r * 1.62, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.shadowColor = pr.color
+  ctx.shadowBlur = reduced ? 0 : 16
+  ctx.fillStyle = pr.color
+  ctx.strokeStyle = HAZARD.ring
+  ctx.lineWidth = Math.max(1.6, 2.1 * s)
+
+  if (shape === 'diamond') {
+    ctx.rotate(reduced ? 0.7 : time * 5.4 + pr.id)
+    ctx.beginPath()
+    ctx.moveTo(0, -r * 1.18)
+    ctx.lineTo(r * 1.18, 0)
+    ctx.lineTo(0, r * 1.18)
+    ctx.lineTo(-r * 1.18, 0)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+  } else {
+    ctx.beginPath()
+    ctx.arc(0, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    if (shape === 'plasma') {
+      ctx.shadowBlur = 0
+      ctx.beginPath()
+      ctx.strokeStyle = pr.color
+      ctx.globalAlpha = 0.95
+      ctx.lineWidth = Math.max(1.5, 1.8 * s)
+      ctx.arc(0, 0, r * 1.28, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.globalAlpha = 1
+    }
+  }
+
+  ctx.shadowBlur = 0
+  ctx.fillStyle = HAZARD.core
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2)
+  ctx.fill()
   ctx.restore()
 }
 
@@ -162,16 +354,32 @@ export function renderWorld(
       ctx.fill()
       ctx.globalAlpha = 1
     } else if (t.kind === 'beam' || t.kind === 'line' || t.kind === 'charge') {
-      drawBeamLine(ctx, cam, viewW, viewH, t.x, t.y, t.x2, t.y2, t.kind === 'beam' ? t.width : t.width, t.color, a, false, reduced)
+      drawBeamLine(
+        ctx,
+        cam,
+        viewW,
+        viewH,
+        t.x,
+        t.y,
+        t.x2,
+        t.y2,
+        t.width,
+        t.color,
+        a,
+        false,
+        reduced,
+        t.owner < 0,
+      )
     }
   }
 
   for (const beam of world.beams) {
     const a = Math.max(0.2, beam.life / beam.maxLife)
-    drawBeamLine(ctx, cam, viewW, viewH, beam.x, beam.y, beam.x2, beam.y2, beam.width, beam.color, a, true, reduced)
+    drawBeamLine(ctx, cam, viewW, viewH, beam.x, beam.y, beam.x2, beam.y2, beam.width, beam.color, a, true, reduced, false)
   }
 
   for (const h of world.hazards) {
+    if (h.friendly) continue
     ctx.beginPath()
     ctx.strokeStyle = h.color
     ctx.fillStyle = h.color
@@ -184,59 +392,8 @@ export function renderWorld(
     ctx.globalAlpha = 1
   }
 
-  for (const m of world.mines) {
-    ctx.beginPath()
-    glowStroke(ctx, WEAPONS.mines.color, 2, reduced ? 0 : 10)
-    ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * cam.scale, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.fillStyle = WEAPONS.mines.color
-    ctx.globalAlpha = 0.35
-    ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * 0.45 * cam.scale, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 1
-  }
-
-  for (const s of world.pickups) {
-    ctx.beginPath()
-    ctx.fillStyle = '#7af7ff'
-    ctx.shadowColor = '#7af7ff'
-    ctx.shadowBlur = reduced ? 0 : 10
-    ctx.arc(sx(cam, s.x, viewW), sy(cam, s.y, viewH), 4.4 * cam.scale, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  for (const pr of world.projectiles) {
-    ctx.save()
-    ctx.translate(sx(cam, pr.x, viewW), sy(cam, pr.y, viewH))
-    ctx.rotate(pr.angle)
-    ctx.fillStyle = pr.color
-    ctx.shadowColor = pr.color
-    ctx.shadowBlur = reduced ? 0 : 10
-    if (pr.kind === 'rail' || pr.kind === 'snipe') {
-      ctx.fillRect(-12 * cam.scale, -2.2 * cam.scale, 24 * cam.scale, 4.4 * cam.scale)
-      ctx.fillStyle = '#ffffff'
-      ctx.globalAlpha = 0.7
-      ctx.fillRect(-8 * cam.scale, -0.8 * cam.scale, 16 * cam.scale, 1.6 * cam.scale)
-    } else if (pr.kind === 'missile') {
-      ctx.beginPath()
-      ctx.moveTo(8 * cam.scale, 0)
-      ctx.lineTo(-6 * cam.scale, 3.8 * cam.scale)
-      ctx.lineTo(-4 * cam.scale, 0)
-      ctx.lineTo(-6 * cam.scale, -3.8 * cam.scale)
-      ctx.closePath()
-      ctx.fill()
-    } else {
-      ctx.beginPath()
-      ctx.arc(0, 0, pr.r * cam.scale, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.fillStyle = '#ffffff'
-      ctx.globalAlpha = 0.55
-      ctx.beginPath()
-      ctx.arc(0, 0, pr.r * 0.4 * cam.scale, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.restore()
+  for (const pickup of world.pickups) {
+    drawXpCrystal(ctx, cam, pickup, viewW, viewH, reduced)
   }
 
   for (const e of world.enemies) {
@@ -308,10 +465,48 @@ export function renderWorld(
       0.95,
       true,
       reduced,
+      true,
     )
   }
 
+  for (const h of world.hazards) {
+    if (!h.friendly) continue
+    ctx.beginPath()
+    ctx.strokeStyle = h.color
+    ctx.fillStyle = h.color
+    ctx.globalAlpha = 0.16
+    ctx.arc(sx(cam, h.x, viewW), sy(cam, h.y, viewH), h.r * cam.scale, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 0.78
+    ctx.lineWidth = 2
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
+
+  for (const m of world.mines) {
+    ctx.beginPath()
+    glowStroke(ctx, WEAPONS.mines.color, 2, reduced ? 0 : 8)
+    ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * cam.scale, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.fillStyle = WEAPONS.mines.color
+    ctx.globalAlpha = 0.28
+    ctx.arc(sx(cam, m.x, viewW), sy(cam, m.y, viewH), m.r * 0.45 * cam.scale, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.globalAlpha = 1
+  }
+
   drawShip(ctx, cam, world, viewW, viewH, reduced)
+
+  for (const pr of world.projectiles) {
+    if (!pr.friendly) continue
+    drawPlayerProjectile(ctx, cam, pr, viewW, viewH, reduced)
+  }
+
+  for (const pr of world.projectiles) {
+    if (pr.friendly) continue
+    drawEnemyProjectile(ctx, cam, pr, viewW, viewH, world.time, reduced)
+  }
 
   for (const pt of world.particles) {
     const a = Math.max(0, pt.life / pt.maxLife)
